@@ -1,160 +1,261 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bot,
-  Columns2,
-  ExternalLink,
+  Building2,
+  KeyRound,
+  LogOut,
+  MessageCircle,
+  Moon,
   QrCode,
   Radio,
-  RotateCcw,
+  Settings,
   Shield,
   Smartphone,
-  Sparkles,
+  Sun,
+  Wifi,
+  WifiOff,
   Zap,
 } from 'lucide-react';
+import { env } from './config/env';
 import { TournamentProvider, useTournament } from './context/TournamentContext';
-import { InscriptionAIModule } from './components/InscriptionAIModule';
+import { AdminPanelModule } from './components/AdminPanelModule';
 import { CarnetQRModule } from './components/CarnetQRModule';
-import { RefereeConsoleModule } from './components/RefereeConsoleModule';
+import { CarnetVerifyView } from './components/CarnetVerifyView';
+import { InscriptionAIModule } from './components/InscriptionAIModule';
 import { PublicBoardModule } from './components/PublicBoardModule';
+import { RefereeConsoleModule } from './components/RefereeConsoleModule';
+import { RoleLoginModal } from './components/RoleLoginModal';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { DemoTabId } from './types/rionegroPlay';
+import { whatsappPresetLinks } from './utils/whatsappLinks';
 
-const RionegroPlayDashboard: React.FC = () => {
+const ImerAuthorizedLogo: React.FC = () => (
+  <div className="flex items-center gap-2 select-none">
+    <svg viewBox="0 0 64 64" className="h-10 w-10 shrink-0" fill="none">
+      <circle cx="32" cy="32" r="28" stroke="#D91A2A" strokeWidth="3.5" />
+      <path d="M16 44C22 34 30 28 46 22" stroke="#D91A2A" strokeWidth="3" strokeLinecap="round" />
+      <path
+        d="M22 24L32 32L26 46"
+        stroke="#D91A2A"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="35" cy="18" r="4" fill="#D91A2A" />
+    </svg>
+    <div className="leading-none">
+      <span className="block text-2xl font-black italic tracking-tight text-[#D91A2A]">IMER</span>
+      <span className="block text-[9px] font-bold uppercase tracking-widest text-slate-500">
+        Rionegro • Piloto Autorizado
+      </span>
+    </div>
+  </div>
+);
+
+const RionegroPlayShell: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
-    lastSyncLatencyMs,
-    isOfflineMode,
+    themeMode,
+    setThemeMode,
+    authSession,
+    openLoginModal,
+    logout,
+    isOffline,
     offlineQueue,
-    resetDemoTo1v1,
+    lastSyncLatencyMs,
+    openWhatsAppModal,
   } = useTournament();
 
-  const tabs: { id: DemoTabId; label: string; badge?: string; icon: React.ReactNode }[] = [
-    {
-      id: 'split-screen',
-      label: '⚡ Pantalla Dividida (Árbitro + Público)',
-      badge: 'JURADO',
-      icon: <Columns2 className="h-4 w-4" />,
-    },
-    {
-      id: 'inscripcion-ia',
-      label: '1. Inscripción IA',
-      badge: 'Cero Papel',
-      icon: <Bot className="h-4 w-4" />,
-    },
-    {
-      id: 'carnet-qr',
-      label: '2. Carné QR',
-      badge: 'Antifraude',
-      icon: <QrCode className="h-4 w-4" />,
-    },
-    {
-      id: 'consola-arbitro',
-      label: '3. App Árbitro',
-      badge: isOfflineMode ? `Offline (${offlineQueue.length})` : 'Veeduría',
-      icon: <Smartphone className="h-4 w-4" />,
-    },
-    {
-      id: 'tablero-publico',
-      label: '4. Tablero Público',
-      badge: '< 500ms',
-      icon: <Radio className="h-4 w-4" />,
-    },
+  const [verifyParams, setVerifyParams] = useState<{ carnetId: string; hash: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('verificar');
+    if (!id) return null;
+    return { carnetId: id, hash: params.get('h') || '' };
+  });
+
+  if (verifyParams) {
+    return (
+      <CarnetVerifyView
+        carnetId={verifyParams.carnetId}
+        hash={verifyParams.hash}
+        onExitToBoard={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('verificar');
+          url.searchParams.delete('h');
+          window.history.replaceState({}, '', url.toString());
+          setVerifyParams(null);
+          setActiveTab('tablero-publico');
+        }}
+      />
+    );
+  }
+
+  const isLightImer = themeMode === 'imer-institucional';
+
+  const tabs: { id: DemoTabId; label: string; icon: React.ReactNode }[] = [
+    { id: 'tablero-publico', label: 'Tablero Público', icon: <Radio className="h-4 w-4" /> },
+    { id: 'inscripcion-ia', label: 'Inscripción IA', icon: <Bot className="h-4 w-4" /> },
+    { id: 'carnet-qr', label: 'Carné QR', icon: <QrCode className="h-4 w-4" /> },
+    { id: 'consola-arbitro', label: 'Consola Árbitro', icon: <Smartphone className="h-4 w-4" /> },
+    { id: 'admin', label: 'Panel Admin', icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const openSecondWindowForProjector = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('tab', 'tablero-publico');
-    window.open(url.toString(), '_blank', 'noopener,noreferrer');
-  };
-
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Top Institutional Header & Demo Control Bar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur-md">
-        <div className="mx-auto max-w-[1600px] px-4 py-3">
+    <div
+      className={`min-h-screen flex flex-col transition-colors ${
+        isLightImer
+          ? 'theme-imer bg-[#f4f6f9] text-[#0e2a47]'
+          : 'bg-slate-950 text-slate-100'
+      }`}
+    >
+      {/* Conditional institutional bar only when written brand authorization exists (Cláusula 7g) */}
+      {env.brandAuthorizedImer && (
+        <div className="bg-white border-b border-slate-200 px-4 py-2 text-slate-900">
+          <div className="mx-auto max-w-[1600px] flex items-center justify-between">
+            <ImerAuthorizedLogo />
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16325C]">
+              <Building2 className="h-4 w-4" />
+              Piloto Autorizado Rio-innova 2026
+            </span>
+          </div>
+        </div>
+      )}
+
+      <header
+        className={`sticky top-0 z-40 border-b backdrop-blur-md ${
+          isLightImer
+            ? 'border-[#dbe2ea] bg-white/95 shadow-xs'
+            : 'border-slate-800/90 bg-slate-950/95'
+        }`}
+      >
+        <div className="mx-auto max-w-[1600px] px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Brand Identity */}
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#C20E1A] to-rose-700 border-2 border-[#EFC526] shadow-lg shadow-[#C20E1A]/25">
-                <Shield className="h-6 w-6 text-[#EFC526]" />
+              <div className="imer-solid-dark flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#C20E1A] to-rose-700 border border-[#EFC526]">
+                <Shield className="h-5 w-5 text-[#EFC526]" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-black tracking-tight text-white sm:text-xl">
-                    RIONEGRO <span className="text-[#EFC526]">PLAY</span>
+                  <h1 className="text-lg font-black tracking-tight text-white">
+                    RIONEGRO{' '}
+                    <span className={isLightImer ? 'text-[#C20E1A]' : 'text-[#EFC526]'}>PLAY</span>
                   </h1>
-                  <span className="rounded-md bg-[#C20E1A]/25 border border-[#C20E1A]/50 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-rose-300">
-                    Río-Innova 2026 • Reto 2 IMER
+                  <span className="rounded-md bg-sky-500/20 border border-sky-500/40 px-2 py-0.5 text-[10px] font-black uppercase text-sky-300">
+                    Piloto Rio-innova 2026
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
-                  Ecosistema en Tiempo Real Torneo IMER • Powered by{' '}
-                  <strong className="text-slate-200">Digzu (Meta Tech Provider)</strong>
+                <p className="text-[11px] text-slate-400">
+                  Powered by <strong className="text-slate-200">Digzu</strong> · Arquitectura Serverless &amp; Offline-First
                 </p>
               </div>
             </div>
 
-            {/* Right Controls: Telemetry + Multi-Window + Reset Demo */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
-                <Zap className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-slate-400">Latencia Real-Time:</span>
-                <span className="font-mono font-bold text-emerald-400">
-                  {lastSyncLatencyMs}ms (&lt; 500ms)
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setThemeMode(isLightImer ? 'estadio-dark' : 'imer-institucional')
+                }
+                title={
+                  isLightImer
+                    ? 'Cambiar a Modo Estadio (Oscuro)'
+                    : 'Cambiar a Tema Claro Institucional'
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 cursor-pointer"
+              >
+                {isLightImer ? (
+                  <>
+                    <Moon className="h-3.5 w-3.5 text-[#16325C]" />
+                    <span className="hidden sm:inline">Modo Estadio</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="h-3.5 w-3.5 text-[#EFC526]" />
+                    <span className="hidden sm:inline">Claro Institucional</span>
+                  </>
+                )}
+              </button>
+
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold ${
+                  isOffline
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                }`}
+              >
+                {isOffline ? <WifiOff className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
+                {isOffline ? `Offline (${offlineQueue.length})` : 'Online'}
+              </span>
+
+              <span className="hidden md:inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-emerald-400">
+                <Zap className="h-3.5 w-3.5 text-[#EFC526]" />
+                {lastSyncLatencyMs}ms
+              </span>
 
               <button
                 type="button"
-                onClick={openSecondWindowForProjector}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 hover:text-white cursor-pointer"
-                title="Abre una segunda ventana conectada por BroadcastChannel para proyectar en segunda pantalla"
+                onClick={() =>
+                  openWhatsAppModal({
+                    titulo: 'Canal WhatsApp Rionegro Play (Ventana 24h)',
+                    subtitulo:
+                      'Escribe primero desde tu WhatsApp para recibir tabla, ubicación GPS de la cancha, sanciones o carné QR.',
+                    comandoSugerido: 'Hola',
+                    enlaceUrl: whatsappPresetLinks.hola(),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-black text-white cursor-pointer"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-[#EFC526]" />
-                Abrir 2da Ventana Sincronizada
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp 24h
               </button>
 
-              <button
-                type="button"
-                onClick={resetDemoTo1v1}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#EFC526]/50 bg-[#EFC526]/15 px-3.5 py-2 text-xs font-black text-[#EFC526] hover:bg-[#EFC526]/25 transition cursor-pointer"
-                title="Devuelve el marcador a 1 - 1 (minuto 38') listo para iniciar la presentación ante el jurado"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Demo (1 - 1)
-              </button>
+              {authSession ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200">
+                  <span>
+                    {authSession.displayName} ({authSession.role})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={logout}
+                    title="Cerrar sesión"
+                    className="rounded p-0.5 hover:bg-black/30 text-rose-300 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openLoginModal('ARBITRO')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#EFC526]/40 bg-[#EFC526]/15 px-3 py-1.5 text-xs font-black text-[#EFC526] cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Acceso PIN
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Navigation Switcher Tabs */}
-          <nav className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+          <nav className="flex items-center gap-2 overflow-x-auto pb-1">
             {tabs.map((t) => {
-              const isActive = activeTab === t.id;
+              const active = activeTab === t.id;
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
                   className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                    isActive
-                      ? 'bg-gradient-to-r from-[#C20E1A] to-rose-700 text-white shadow-lg shadow-[#C20E1A]/30 border border-[#EFC526]/60'
+                    active
+                      ? isLightImer
+                        ? 'imer-solid-dark bg-[#16325C] text-white border border-[#16325C] shadow-sm'
+                        : 'bg-gradient-to-r from-[#C20E1A] to-rose-700 text-white border border-[#EFC526]/60'
                       : 'border border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:text-white'
                   }`}
                 >
                   {t.icon}
                   <span>{t.label}</span>
-                  {t.badge && (
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
-                        isActive
-                          ? 'bg-[#EFC526] text-slate-950'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {t.badge}
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -162,50 +263,8 @@ const RionegroPlayDashboard: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content Area */}
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5">
-        {activeTab === 'split-screen' && (
-          <div className="space-y-4">
-            {/* Pitch Guide Strip for Jury Presentation */}
-            <div className="rounded-2xl border border-[#EFC526]/30 bg-gradient-to-r from-slate-900 via-[#C20E1A]/15 to-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <Sparkles className="h-5 w-5 shrink-0 text-[#EFC526]" />
-                <p className="text-xs sm:text-sm text-slate-200">
-                  <strong className="text-[#EFC526]">Modo Demostración Jurado (&lt; 500ms):</strong>{' '}
-                  Registra un <strong>+ Gol</strong> o <strong>Tarjeta</strong> en la Consola del Árbitro (izquierda) y observa cómo cambian al instante el{' '}
-                  <strong className="text-emerald-400">1er Puesto de la Tabla, Goleadores y Fair Play</strong> en el Tablero Ciudadano (derecha).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('inscripcion-ia')}
-                  className="rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-[#EFC526] hover:text-white cursor-pointer"
-                >
-                  Ir a Inscripción IA →
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('carnet-qr')}
-                  className="rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-[#EFC526] hover:text-white cursor-pointer"
-                >
-                  Ir a Carné QR →
-                </button>
-              </div>
-            </div>
-
-            {/* Split View Grid */}
-            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
-              <div className="xl:col-span-5">
-                <RefereeConsoleModule compact />
-              </div>
-              <div className="xl:col-span-7">
-                <PublicBoardModule compact />
-              </div>
-            </div>
-          </div>
-        )}
-
+        {activeTab === 'tablero-publico' && <PublicBoardModule />}
         {activeTab === 'inscripcion-ia' && <InscriptionAIModule />}
         {activeTab === 'carnet-qr' && <CarnetQRModule />}
         {activeTab === 'consola-arbitro' && (
@@ -213,15 +272,11 @@ const RionegroPlayDashboard: React.FC = () => {
             <RefereeConsoleModule />
           </div>
         )}
-        {activeTab === 'tablero-publico' && (
-          <div className="mx-auto max-w-5xl">
-            <PublicBoardModule />
-          </div>
-        )}
+        {activeTab === 'admin' && <AdminPanelModule />}
       </main>
 
-      {/* Official WhatsApp Business API Modal (Digzu Meta Tech Provider) */}
       <WhatsAppModal />
+      <RoleLoginModal />
     </div>
   );
 };
@@ -229,7 +284,7 @@ const RionegroPlayDashboard: React.FC = () => {
 export function App() {
   return (
     <TournamentProvider>
-      <RionegroPlayDashboard />
+      <RionegroPlayShell />
     </TournamentProvider>
   );
 }

@@ -36,3 +36,6 @@ dist-ssr
 
 # Temporary / OS files
 Thumbs.db
+
+# Local documentation & negotiation files
+Docs/

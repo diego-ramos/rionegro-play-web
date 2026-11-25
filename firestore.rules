@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Única ruta con lectura pública para el Tablero Público en Tiempo Real (<500ms)
+    match /pilot_torneos/{torneoId}/public_boards/{categoriaId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Todas las colecciones con PII, jugadores, partidos, actas y sesiones quedan cerradas al cliente
+    // (solo accesibles vía Firebase Admin SDK desde rionegro-play-api / digzu-whatsapp-gateway).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

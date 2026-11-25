@@ -4,11 +4,383 @@ export type EventType =
   | 'ROJA'
   | 'CAMBIO'
   | 'INICIO_TIEMPO'
+  | 'ENTRETIEMPO'
   | 'FIN_PARTIDO'
   | 'REPORTE_FAIR_PLAY';
 
 export type TeamSide = 'LOCAL' | 'VISITANTE';
+export type UserRole = 'ADMIN_IMER' | 'ARBITRO';
 
+export type DemoTabId =
+  | 'tablero-publico'
+  | 'inscripcion-ia'
+  | 'carnet-qr'
+  | 'consola-arbitro'
+  | 'admin';
+
+export type ThemeMode = 'imer-institucional' | 'estadio-dark';
+
+export interface AuthSession {
+  token: string;
+  role: UserRole;
+  displayName: string;
+  expiresInSeconds?: number;
+}
+
+export interface BackendVenue {
+  id: string;
+  nombre: string;
+  direccion: string;
+  lat: number;
+  lng: number;
+  googleMapsUrl: string;
+}
+
+export interface BackendTeam {
+  id: string;
+  nombre: string;
+  barrio: string;
+  colorPrimario: string;
+  colorSecundario: string;
+  categoriaId: string;
+}
+
+export interface BackendRosterPlayer {
+  id: string;
+  nombres: string;
+  apellidos: string;
+  clubId: string;
+  clubNombre: string;
+  categoriaId: string;
+  dorsal: number;
+  posicion: string;
+  estadoDeportivo: string;
+  motivoEstado: string;
+}
+
+export interface BackendPlayer {
+  id: string;
+  tipoDocumento: string;
+  numeroDocumento: string;
+  nombres: string;
+  apellidos: string;
+  fechaNacimiento: string;
+  edad: number;
+  categoriaId: string;
+  clubId: string;
+  clubNombre: string;
+  dorsal: number;
+  posicion: string;
+  epsEntidad: string;
+  epsEstado: string;
+  acudienteNombre: string;
+  acudienteTelefono: string;
+  habeasDataAcceptedAtISO: string;
+  habeasDataAcceptedBy: string;
+  estadoDeportivo: string;
+  motivoEstado: string;
+  carnetHash: string;
+  golesTorneo: number;
+  tarjetasAmarillas: number;
+  tarjetasRojas: number;
+  fechaExpedicionISO: string;
+}
+
+export interface UpdatePlayerPayload {
+  nombres?: string;
+  apellidos?: string;
+  tipoDocumento?: string;
+  numeroDocumento?: string;
+  fechaNacimiento?: string;
+  categoriaId?: string;
+  clubId?: string;
+  dorsal?: number;
+  posicion?: string;
+  epsEntidad?: string;
+  epsEstado?: string;
+  acudienteNombre?: string;
+  acudienteTelefono?: string;
+  estadoDeportivo?: 'HABILITADO' | 'SANCIONADO' | 'INHABILITADO';
+  motivoEstado?: string;
+}
+
+export interface BackendMatchEvent {
+  clientEventId: string;
+  minuto: number;
+  segundo: number;
+  tipo: string;
+  lado: string;
+  jugadorId: string;
+  jugadorNombre: string;
+  dorsal: number;
+  equipoId: string;
+  equipoNombre: string;
+  detalle?: string;
+  clientTimestampISO: string;
+  serverTimestampISO: string;
+  hashCriptografico: string;
+}
+
+export interface BackendActaVeeduria {
+  firmada: boolean;
+  fechaCierreISO: string;
+  hashActa: string;
+  comportamientoBarraLocal: number;
+  comportamientoBarraVisitante: number;
+  comportamientoCTLocal: number;
+  comportamientoCTVisitante: number;
+  arbitroPuntualidad: number;
+  arbitroImparcialidad: number;
+  arbitroTratoPedagogico: number;
+  comentarioDelegados: string;
+  observacionesArbitro: string;
+  firmaDataUrl: string;
+  firmanteArbitro: string;
+  firmanteDelegadoLocal: string;
+  firmanteDelegadoVisitante: string;
+}
+
+export interface BackendMatch {
+  id: string;
+  categoriaId: string;
+  localTeamId: string;
+  localTeamNombre: string;
+  visitorTeamId: string;
+  visitorTeamNombre: string;
+  venueId: string;
+  venueNombre: string;
+  venueLat: number | null;
+  venueLng: number | null;
+  venueMapsUrl: string | null;
+  scheduledAtISO: string;
+  fechaTorneo: string;
+  estado: string;
+  minutoActual: number;
+  segundoActual: number;
+  golesLocal: number;
+  golesVisitante: number;
+  amarillasLocal: number;
+  amarillasVisitante: number;
+  rojasLocal: number;
+  rojasVisitante: number;
+  bonusFairPlayLocal: number;
+  bonusFairPlayVisitante: number;
+  arbitroNombre: string;
+  veedorImer: string;
+  eventos: BackendMatchEvent[];
+  acta: BackendActaVeeduria | null;
+}
+
+export interface BackendStandingRow {
+  pos: number;
+  equipoId: string;
+  equipo: string;
+  barrio: string;
+  pj: number;
+  pg: number;
+  pe: number;
+  pp: number;
+  gf: number;
+  gc: number;
+  dg: number;
+  pts: number;
+  puntosFairPlay: number;
+  enVivoAhora: boolean;
+}
+
+export interface BackendScorerRow {
+  pos: number;
+  jugadorId: string;
+  jugador: string;
+  dorsal: number;
+  equipo: string;
+  goles: number;
+}
+
+export interface BackendSanctionRow {
+  carnetId: string;
+  jugador: string;
+  dorsal: number;
+  equipo: string;
+  estadoDeportivo: string;
+  motivoEstado: string;
+}
+
+export interface BackendPublicMatchEvent {
+  minuto: number;
+  segundo: number;
+  tipo: string;
+  jugador: string;
+  dorsal: number;
+  equipo: string;
+  detalle?: string;
+}
+
+export interface BackendPublicMatchSummary {
+  matchId: string;
+  fechaTorneo: string;
+  scheduledAtISO: string;
+  estado: string;
+  minutoActual: number;
+  venueNombre: string;
+  venueLat: number | null;
+  venueLng: number | null;
+  venueMapsUrl: string | null;
+  localTeamId: string;
+  localTeamNombre: string;
+  golesLocal: number;
+  amarillasLocal: number;
+  rojasLocal: number;
+  visitorTeamId: string;
+  visitorTeamNombre: string;
+  golesVisitante: number;
+  amarillasVisitante: number;
+  rojasVisitante: number;
+  arbitroNombre: string;
+  actaFirmada: boolean;
+  eventosRecientes: BackendPublicMatchEvent[];
+}
+
+export interface BackendPublicBoard {
+  torneoId: string;
+  categoriaId: string;
+  ultimaActualizacionISO: string;
+  partidosEnVivo: BackendPublicMatchSummary[];
+  programacion: BackendPublicMatchSummary[];
+  tablaPosiciones: BackendStandingRow[];
+  rankingFairPlay: BackendStandingRow[];
+  tablaGoleadores: BackendScorerRow[];
+  sancionesVigentes: BackendSanctionRow[];
+}
+
+export interface BackendActaSummary {
+  matchId: string;
+  categoriaId: string;
+  fechaTorneo: string;
+  venueNombre: string;
+  localTeamNombre: string;
+  visitorTeamNombre: string;
+  golesLocal: number;
+  golesVisitante: number;
+  arbitroNombre: string;
+  acta: BackendActaVeeduria;
+}
+
+export interface PurgeResultResponse {
+  ok: boolean;
+  purgedAtISO: string;
+  deletedPlayers: number;
+  deletedMatches: number;
+  deletedBoards: number;
+  deletedPrivacyAcks: number;
+}
+
+export interface DocumentUploadItem {
+  role: 'IDENTITY' | 'EPS' | 'COMBINED';
+  mimeType: string;
+  contentBase64: string;
+  filename?: string;
+}
+
+export interface ValidateInscriptionPayload {
+  habeasDataAccepted: boolean;
+  acudienteNombre: string;
+  acudienteTelefono: string;
+  clubId: string;
+  dorsalSugerido: number;
+  posicion: string;
+  files: DocumentUploadItem[];
+}
+
+export interface ValidateInscriptionResponse {
+  documentoValido: boolean;
+  tipoDocumento: string | null;
+  numeroDocumento: string | null;
+  nombres: string | null;
+  apellidos: string | null;
+  fechaNacimiento: string | null;
+  edadCalculada: number;
+  categoriaAsignada: string;
+  epsDetectada: string | null;
+  estadoAfiliacion: string;
+  epsCoincideTitular: boolean | null;
+  clubId: string;
+  clubNombre: string;
+  dorsalSugerido: number;
+  posicion: string;
+  acudienteNombre: string;
+  acudienteTelefono: string;
+  confianzaIA: number;
+  modelUsed: string;
+  motivoRechazo: string | null;
+  alertasAntifraude: string[];
+}
+
+export interface ApproveInscriptionPayload {
+  habeasDataAccepted: boolean;
+  tipoDocumento: string;
+  numeroDocumento: string;
+  nombres: string;
+  apellidos: string;
+  fechaNacimiento: string;
+  clubId: string;
+  dorsal: number;
+  posicion: string;
+  epsDetectada: string;
+  estadoAfiliacion: string;
+  acudienteNombre: string;
+  acudienteTelefono: string;
+}
+
+export interface ApproveInscriptionResponse {
+  ok: boolean;
+  carnetId: string;
+  carnetHash: string;
+  verifyUrl: string;
+  categoriaAsignada: string;
+  estadoDeportivo: string;
+  nombres: string;
+  apellidos: string;
+  clubNombre: string;
+  dorsal: number;
+}
+
+export interface CarnetVerifyResponse {
+  validSignature: boolean;
+  carnetId: string;
+  estadoDeportivo: string;
+  motivoEstado: string;
+  nombres: string | null;
+  apellidos: string | null;
+  club: string | null;
+  dorsal: number;
+  categoria: string | null;
+  fechaExpedicion: string | null;
+}
+
+export interface OfflineQueuedEvent {
+  clientEventId: string;
+  matchId: string;
+  minuto: number;
+  segundo: number;
+  tipo: EventType;
+  lado: TeamSide;
+  jugadorId: string;
+  jugadorNombre: string;
+  equipoNombre: string;
+  detalle?: string;
+  clientTimestampISO: string;
+  hashPreview: string;
+}
+
+export interface WhatsAppChannelModalState {
+  titulo: string;
+  subtitulo: string;
+  comandoSugerido: string;
+  enlaceUrl?: string;
+}
+
+// Legacy / seed compatibility interfaces
 export interface PlayerRosterItem {
   id: string;
   numero: number;
@@ -51,10 +423,10 @@ export interface ActaVeeduria {
   firmada: boolean;
   fechaCierreISO: string;
   hashActaPostgres: string;
-  comportamientoBarraLocal: number; // 1 a 5
-  comportamientoBarraVisitante: number; // 1 a 5
-  comportamientoCTLocal: number; // 1 a 5
-  comportamientoCTVisitante: number; // 1 a 5
+  comportamientoBarraLocal: number;
+  comportamientoBarraVisitante: number;
+  comportamientoCTLocal: number;
+  comportamientoCTVisitante: number;
   evaluacionArbitroPorDelegados: {
     puntualidad: number;
     imparcialidad: number;
@@ -180,22 +552,3 @@ export interface PlayerCarnet {
   tarjetasAmarillas: number;
   tarjetasRojas: number;
 }
-
-export interface WhatsAppMessagePreview {
-  id: string;
-  tipo: 'CARNET_APROBADO' | 'CIERRE_ACTA_PARTIDO' | 'ALERTA_GOL_EN_VIVO';
-  titulo: string;
-  destinatarioNombre: string;
-  destinatarioTelefono: string;
-  plantillaMeta: string;
-  mensajeRenderizado: string;
-  timestamp: string;
-  payloadMetaCloudApi: Record<string, unknown>;
-}
-
-export type DemoTabId =
-  | 'split-screen'
-  | 'inscripcion-ia'
-  | 'carnet-qr'
-  | 'consola-arbitro'
-  | 'tablero-publico';

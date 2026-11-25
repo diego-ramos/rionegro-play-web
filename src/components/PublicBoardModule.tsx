@@ -1,54 +1,61 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity,
-  ArrowDownRight,
-  ArrowUpRight,
   Award,
+  Calendar,
   CheckCircle2,
-  Code2,
-  Database,
   Flame,
   MapPin,
-  Minus,
+  MessageCircle,
+  Navigation,
   Radio,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trophy,
   Zap,
 } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
+import { whatsappPresetLinks } from '../utils/whatsappLinks';
 
-interface PublicBoardProps {
-  compact?: boolean;
-}
-
-export const PublicBoardModule: React.FC<PublicBoardProps> = ({ compact = false }) => {
+export const PublicBoardModule: React.FC = () => {
   const {
-    publicMatch,
+    publicBoard,
+    selectedCategoria,
+    setSelectedCategoria,
+    availableCategories,
+    teams,
+    matches,
+    themeMode,
+    firestoreLive,
+    backendConnected,
     lastSyncLatencyMs,
-    syncCount,
     lastFlash,
-    tablaPosiciones,
-    rankingFairPlay,
-    tablaGoleadores,
-    firestoreAggregateDoc,
+    openWhatsAppModal,
   } = useTournament();
 
-  const [showFirestoreDoc, setShowFirestoreDoc] = useState<boolean>(false);
-  const [flashClass, setFlashClass] = useState<string>('');
+  const [flashClass, setFlashClass] = useState('');
 
   useEffect(() => {
     if (!lastFlash) return;
-    if (lastFlash.tipo === 'GOL' || lastFlash.tipo === 'SYNC_BATCH') {
-      setFlashClass('animate-goal-flash border-emerald-400');
-    } else {
-      setFlashClass('animate-card-flash border-amber-400');
-    }
-    const timer = setTimeout(() => {
-      setFlashClass('');
-    }, 1500);
+    setFlashClass('border-emerald-400 shadow-emerald-500/20');
+    const timer = setTimeout(() => setFlashClass(''), 1600);
     return () => clearTimeout(timer);
   }, [lastFlash]);
+
+  const featuredMatch =
+    publicBoard.partidosEnVivo[0] || publicBoard.programacion[0] || null;
+
+  const getMapsLink = (url: string | null, lat: number | null, lng: number | null) => {
+    if (url) return url;
+    if (lat != null && lng != null) {
+      return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+    }
+    return null;
+  };
+
+  const featuredMapsUrl = featuredMatch
+    ? getMapsLink(featuredMatch.venueMapsUrl, featuredMatch.venueLat, featuredMatch.venueLng)
+    : null;
 
   return (
     <div
@@ -57,176 +64,204 @@ export const PublicBoardModule: React.FC<PublicBoardProps> = ({ compact = false 
       }`}
     >
       {/* Top Broadcast Bar */}
-      <div className="bg-gradient-to-r from-[#C20E1A] via-[#9e0b15] to-slate-950 px-4 py-3 text-white flex flex-wrap items-center justify-between gap-2">
+      <div className="imer-solid-dark bg-gradient-to-r from-[#C20E1A] via-[#9e0b15] to-slate-950 px-4 py-3 text-white flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className="relative flex h-3 w-3">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
             <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
           </span>
           <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-              <span>TABLERO PÚBLICO IMER EN TIEMPO REAL</span>
+            <h2 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+              <span>TABLERO PÚBLICO EN TIEMPO REAL</span>
               <span className="rounded bg-[#EFC526] px-1.5 py-0.5 text-[10px] font-black text-slate-950">
-                SUB-12 MASCULINO
+                {publicBoard.categoriaId}
               </span>
-            </h3>
-            <p className="text-[11px] text-rose-100/90 flex items-center gap-1">
-              <MapPin className="h-3 w-3 text-[#EFC526]" />
-              {publicMatch.cancha} • 1 Lectura Agregada = Costo Cloud $0
+            </h2>
+            <p className="text-[11px] text-rose-100/90">
+              {firestoreLive
+                ? 'Firestore onSnapshot En Vivo (< 500ms)'
+                : backendConnected
+                ? 'Conectado a rionegro-play-api'
+                : 'Modo Vista Previa Local (sin conexión al backend)'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-lg bg-black/35 border border-emerald-400/40 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300">
             <Zap className="h-3 w-3 text-[#EFC526]" />
-            Sync #{syncCount} • {lastSyncLatencyMs}ms (&lt; 500ms)
+            {lastSyncLatencyMs}ms
           </span>
-
           <button
             type="button"
-            onClick={() => setShowFirestoreDoc((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/40 border border-white/20 px-2.5 py-1 text-[11px] font-bold text-[#EFC526] hover:bg-black/60 cursor-pointer"
+            onClick={() =>
+              openWhatsAppModal({
+                titulo: 'Consultar Torneo por WhatsApp (Ventana 24h)',
+                subtitulo:
+                  'Envía un comando desde tu WhatsApp para recibir tabla, ubicación GPS de la cancha, sanciones o tu carné QR al instante.',
+                comandoSugerido: 'TABLA',
+                enlaceUrl: whatsappPresetLinks.tabla(),
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
           >
-            <Database className="h-3 w-3" />
-            {showFirestoreDoc ? 'Ocultar JSON Firestore' : 'Ver Doc Agregado'}
+            <MessageCircle className="h-3.5 w-3.5" />
+            Consultar por WhatsApp (24h Gratis)
           </button>
         </div>
       </div>
 
-      {/* Live Event Stadium Flash Banner */}
+      {/* Category Selector */}
+      <div className="border-b border-slate-800 bg-slate-950/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+          Categorías del Torneo
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {availableCategories.map((cat) => {
+            const active = cat.toLowerCase() === selectedCategoria.toLowerCase();
+            const hasActivity =
+              teams.some((t) => t.categoriaId.toLowerCase() === cat.toLowerCase()) ||
+              matches.some((m) => m.categoriaId.toLowerCase() === cat.toLowerCase());
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategoria(cat)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition cursor-pointer ${
+                  active
+                    ? themeMode === 'imer-institucional'
+                      ? 'imer-solid-dark bg-[#16325C] text-white'
+                      : 'bg-[#EFC526] text-slate-950'
+                    : 'border border-slate-800 bg-slate-900 text-slate-300 hover:border-sky-400'
+                }`}
+              >
+                <span>{cat}</span>
+                {hasActivity && (
+                  <span
+                    className={`inline-flex h-2 w-2 rounded-full ${
+                      active ? 'bg-emerald-400' : 'bg-emerald-500'
+                    }`}
+                    title="Categoría con equipos o partidos registrados"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {lastFlash && (
-        <div
-          key={lastFlash.id}
-          className={`px-4 py-2.5 flex items-center justify-between gap-2 border-b transition-all ${
-            lastFlash.tipo === 'GOL' || lastFlash.tipo === 'SYNC_BATCH'
-              ? 'bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 text-slate-950 border-emerald-300'
-              : lastFlash.tipo === 'ROJA'
-              ? 'bg-gradient-to-r from-rose-700 via-rose-600 to-rose-700 text-white border-rose-400'
-              : lastFlash.tipo === 'AMARILLA'
-              ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 border-amber-200'
-              : 'bg-gradient-to-r from-purple-700 via-indigo-600 to-purple-700 text-white border-purple-400'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="h-4 w-4 shrink-0" />
-            <div className="truncate">
-              <span className="text-xs font-black uppercase tracking-wide mr-2">
-                {lastFlash.titulo}
-              </span>
-              <span className="text-xs font-bold opacity-95">{lastFlash.subtitulo}</span>
-            </div>
-          </div>
-          <span className="shrink-0 rounded bg-black/20 px-2 py-0.5 font-mono text-[10px] font-black">
-            RECALCULADO EN {lastSyncLatencyMs}ms
+        <div className="bg-emerald-500 text-slate-950 px-4 py-2 flex items-center justify-between text-xs font-black">
+          <span className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4" />
+            {lastFlash.titulo} — {lastFlash.subtitulo}
           </span>
+          <span className="font-mono text-[10px]">{lastSyncLatencyMs}ms</span>
         </div>
       )}
 
-      <div className="p-4 space-y-4">
-        {/* Firestore Aggregate Document Inspector (if toggled) */}
-        {showFirestoreDoc && (
-          <div className="rounded-xl border border-[#EFC526]/40 bg-slate-950 p-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="flex items-center gap-1.5 font-mono font-bold text-[#EFC526]">
-                <Code2 className="h-4 w-4" />
-                Ruta Firestore: torneos/imer_2026/categorias/sub_12_masculino
+      <div className="p-4 space-y-5">
+        {/* Featured Live / Upcoming Match + GPS Button */}
+        {featuredMatch ? (
+          <div className="rounded-2xl border border-slate-800 bg-gradient-to-b from-slate-950 to-slate-900 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
+                <Radio className="h-3.5 w-3.5 animate-pulse" />
+                {featuredMatch.estado === 'FINALIZADO'
+                  ? 'PARTIDO FINALIZADO'
+                  : featuredMatch.estado === 'PROGRAMADO'
+                  ? `PROGRAMADO • ${featuredMatch.fechaTorneo}`
+                  : `EN JUEGO • MINUTO ${featuredMatch.minutoActual}'`}
               </span>
-              <span className="text-[11px] text-emerald-400">
-                3.000 padres = 1 documento reactivo
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                  <MapPin className="h-3.5 w-3.5 text-[#EFC526]" />
+                  {featuredMatch.venueNombre}
+                </span>
+                {featuredMapsUrl && (
+                  <a
+                    href={featuredMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300"
+                  >
+                    <Navigation className="h-3 w-3" />
+                    Cómo llegar (GPS)
+                  </a>
+                )}
+              </div>
             </div>
-            <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900/90 p-2.5 font-mono text-[10px] text-emerald-300">
-              {JSON.stringify(firestoreAggregateDoc, null, 2)}
-            </pre>
+
+            <div className="grid grid-cols-11 items-center gap-2 text-center py-1">
+              <div className="col-span-4 text-left">
+                <h3 className="text-sm sm:text-base font-black text-white">
+                  {featuredMatch.localTeamNombre}
+                </h3>
+                <div className="mt-1 flex gap-1.5 text-[10px]">
+                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
+                    🟨 {featuredMatch.amarillasLocal}
+                  </span>
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
+                    🟥 {featuredMatch.rojasLocal}
+                  </span>
+                </div>
+              </div>
+
+              <div className="col-span-3 flex items-center justify-center gap-2">
+                <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-slate-950 font-mono text-2xl font-black text-emerald-400">
+                  {featuredMatch.golesLocal}
+                </span>
+                <span className="text-xs font-black text-slate-500">VS</span>
+                <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-sky-500/40 bg-slate-950 font-mono text-2xl font-black text-sky-400">
+                  {featuredMatch.golesVisitante}
+                </span>
+              </div>
+
+              <div className="col-span-4 text-right">
+                <h3 className="text-sm sm:text-base font-black text-white">
+                  {featuredMatch.visitorTeamNombre}
+                </h3>
+                <div className="mt-1 flex justify-end gap-1.5 text-[10px]">
+                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
+                    🟨 {featuredMatch.amarillasVisitante}
+                  </span>
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
+                    🟥 {featuredMatch.rojasVisitante}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {featuredMatch.actaFirmada && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                Acta Arbitral y Veeduría Firmada Digitalmente
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-6 text-center text-xs text-slate-400">
+            No hay partidos programados todavía en esta categoría.
           </div>
         )}
 
-        {/* Live Match Stadium Scoreboard */}
-        <div className="rounded-2xl border border-slate-800 bg-gradient-to-b from-slate-950 to-slate-900 p-4 shadow-inner">
-          <div className="flex items-center justify-between text-xs mb-2">
-            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
-              <Radio className="h-3.5 w-3.5 animate-pulse" />
-              {publicMatch.estado === 'FINALIZADO'
-                ? 'PARTIDO FINALIZADO • ACTA AUDITADA'
-                : `EN JUEGO • MINUTO ${publicMatch.minutoActual}'`}
-            </span>
-            <span className="text-[11px] text-slate-400">
-              Juez: {publicMatch.arbitro.split('(')[0]}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-11 items-center gap-2 text-center">
-            <div className="col-span-4 text-left">
-              <h4 className="text-sm sm:text-base font-black text-white leading-tight">
-                {publicMatch.equipoLocal.nombre}
-              </h4>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
-                  🟨 {publicMatch.equipoLocal.amarillas}
-                </span>
-                <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
-                  🟥 {publicMatch.equipoLocal.rojas}
-                </span>
-              </div>
-            </div>
-
-            <div className="col-span-3 flex items-center justify-center gap-2">
-              <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-slate-950 font-mono text-2xl font-black text-emerald-400 shadow">
-                {publicMatch.equipoLocal.goles}
-              </span>
-              <span className="text-xs font-black text-slate-500">VS</span>
-              <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-sky-500/40 bg-slate-950 font-mono text-2xl font-black text-sky-400 shadow">
-                {publicMatch.equipoVisitante.goles}
-              </span>
-            </div>
-
-            <div className="col-span-4 text-right">
-              <h4 className="text-sm sm:text-base font-black text-white leading-tight">
-                {publicMatch.equipoVisitante.nombre}
-              </h4>
-              <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
-                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
-                  🟨 {publicMatch.equipoVisitante.amarillas}
-                </span>
-                <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
-                  🟥 {publicMatch.equipoVisitante.rojas}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {publicMatch.acta?.firmada && (
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-[11px] text-emerald-200">
-              <span className="flex items-center gap-1.5 font-bold">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                Acta Arbitral y Veeduría Firmada Digitalmente
-              </span>
-              <span className="font-mono text-[10px] text-[#EFC526]">
-                {publicMatch.acta.hashActaPostgres}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* LIVE STANDINGS TABLE (TABLA DE POSICIONES EN TIEMPO REAL) */}
+        {/* Standings Table */}
         <div className="rounded-xl border border-slate-800 bg-slate-950/90 overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/80 px-3.5 py-2.5">
-            <h4 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white">
+            <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white">
               <Trophy className="h-4 w-4 text-[#EFC526]" />
-              Tabla de Posiciones en Vivo (Recálculo Instantáneo)
-            </h4>
+              Tabla de Posiciones
+            </h3>
             <span className="text-[10px] font-semibold text-slate-400">
-              +3 Victoria • +1 Empate • Fair Play Desempate
+              +3 Victoria • +1 Empate • Fair Play
             </span>
           </div>
-
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-800/80 bg-slate-950 text-[10px] font-bold uppercase text-slate-400">
+                <tr className="border-b border-slate-800 bg-slate-950 text-[10px] font-bold uppercase text-slate-400">
                   <th className="py-2 pl-3 pr-1">Pos</th>
-                  <th className="py-2 px-2">Club / Barrio Rionegro</th>
+                  <th className="py-2 px-2">Club</th>
                   <th className="py-2 px-1.5 text-center">PJ</th>
                   <th className="py-2 px-1.5 text-center hidden sm:table-cell">PG</th>
                   <th className="py-2 px-1.5 text-center hidden sm:table-cell">PE</th>
@@ -238,241 +273,178 @@ export const PublicBoardModule: React.FC<PublicBoardProps> = ({ compact = false 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {tablaPosiciones.map((row) => (
-                  <tr
-                    key={row.equipoId}
-                    className={`transition-colors ${
-                      row.enVivoAhora
-                        ? 'bg-emerald-500/10 hover:bg-emerald-500/15'
-                        : 'hover:bg-slate-900/60'
-                    }`}
-                  >
-                    <td className="py-2 pl-3 pr-1 font-mono font-black">
-                      <div className="flex items-center gap-1">
+                {publicBoard.tablaPosiciones.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-6 px-4 text-center text-xs text-slate-400">
+                      Aún no hay equipos ni partidos registrados en esta categoría ({publicBoard.categoriaId}).
+                    </td>
+                  </tr>
+                ) : (
+                  publicBoard.tablaPosiciones.map((row) => (
+                    <tr
+                      key={row.equipoId}
+                      className={row.enVivoAhora ? 'bg-emerald-500/10' : 'hover:bg-slate-900/60'}
+                    >
+                      <td className="py-2 pl-3 pr-1 font-mono font-black">
                         <span
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[11px] ${
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded text-[11px] ${
                             row.pos === 1
-                              ? 'bg-[#EFC526] text-slate-950 font-black'
-                              : row.pos <= 4
-                              ? 'bg-slate-800 text-white'
-                              : 'text-slate-400'
+                              ? 'bg-[#EFC526] text-slate-950'
+                              : 'bg-slate-800 text-slate-200'
                           }`}
                         >
                           {row.pos}
                         </span>
-                        {row.cambioPos === 'UP' && (
-                          <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
-                        )}
-                        {row.cambioPos === 'DOWN' && (
-                          <ArrowDownRight className="h-3.5 w-3.5 text-rose-400" />
-                        )}
-                        {row.cambioPos === 'SAME' && (
-                          <Minus className="h-3 w-3 text-slate-600" />
-                        )}
-                      </div>
-                    </td>
-
-                    <td className="py-2 px-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-white">{row.equipo}</span>
-                        {row.enVivoAhora && (
-                          <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.2 text-[9px] font-black text-emerald-300">
-                            EN VIVO
-                          </span>
-                        )}
-                      </div>
-                      <span className="block text-[10px] text-slate-400">{row.barrio}</span>
-                    </td>
-
-                    <td className="py-2 px-1.5 text-center font-mono text-slate-300">{row.pj}</td>
-                    <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
-                      {row.pg}
-                    </td>
-                    <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
-                      {row.pe}
-                    </td>
-                    <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
-                      {row.pp}
-                    </td>
-                    <td className="py-2 px-1.5 text-center font-mono text-slate-300">
-                      {row.gf}:{row.gc}
-                    </td>
-                    <td
-                      className={`py-2 px-1.5 text-center font-mono font-bold ${
-                        row.dg > 0
-                          ? 'text-emerald-400'
-                          : row.dg < 0
-                          ? 'text-rose-400'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {row.dg > 0 ? `+${row.dg}` : row.dg}
-                    </td>
-                    <td className="py-2 px-2 text-center font-mono text-sm font-black text-[#EFC526]">
-                      {row.pts}
-                    </td>
-                    <td className="py-2 pl-1.5 pr-3 text-right">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs font-bold ${
-                          row.puntosFairPlay >= 96
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : row.puntosFairPlay >= 90
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-rose-500/20 text-rose-300'
-                        }`}
-                      >
-                        <ShieldCheck className="h-3 w-3" />
-                        {row.puntosFairPlay}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-2 px-2">
+                        <span className="font-bold text-white block">{row.equipo}</span>
+                        <span className="text-[10px] text-slate-400">{row.barrio}</span>
+                      </td>
+                      <td className="py-2 px-1.5 text-center font-mono text-slate-300">{row.pj}</td>
+                      <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
+                        {row.pg}
+                      </td>
+                      <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
+                        {row.pe}
+                      </td>
+                      <td className="py-2 px-1.5 text-center font-mono text-slate-400 hidden sm:table-cell">
+                        {row.pp}
+                      </td>
+                      <td className="py-2 px-1.5 text-center font-mono text-slate-300">
+                        {row.gf}:{row.gc}
+                      </td>
+                      <td className="py-2 px-1.5 text-center font-mono font-bold text-slate-200">
+                        {row.dg > 0 ? `+${row.dg}` : row.dg}
+                      </td>
+                      <td className="py-2 px-2 text-center font-mono text-sm font-black text-[#EFC526]">
+                        {row.pts}
+                      </td>
+                      <td className="py-2 pl-1.5 pr-3 text-right">
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-300">
+                          <ShieldCheck className="h-3 w-3" />
+                          {row.puntosFairPlay}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Bottom 2-Column Grid: Goleadores + Ranking Juego Limpio / Feed */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {/* Tabla de Goleadores */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white">
-                <Flame className="h-4 w-4 text-orange-400" />
-                Bota de Oro (Goleadores)
-              </h4>
-              <span className="text-[10px] text-slate-400">Tiempo Real</span>
-            </div>
-
-            <div className="space-y-1.5">
-              {tablaGoleadores.slice(0, compact ? 4 : 5).map((g) => (
+        {/* Scorers, Fair Play & Sanctions */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-black uppercase text-white">
+              <Flame className="h-4 w-4 text-orange-400" />
+              Goleadores
+            </h3>
+            {publicBoard.tablaGoleadores.length === 0 ? (
+              <p className="text-xs text-slate-400">Sin goles registrados aún.</p>
+            ) : (
+              publicBoard.tablaGoleadores.slice(0, 5).map((g) => (
                 <div
-                  key={`${g.equipo}-${g.dorsal}`}
-                  className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs ${
-                    g.pos === 1
-                      ? 'border-[#EFC526]/40 bg-[#EFC526]/10'
-                      : 'border-slate-800/80 bg-slate-900/60'
-                  }`}
+                  key={`${g.jugadorId}-${g.dorsal}`}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-xs"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-black ${
-                        g.pos === 1
-                          ? 'bg-[#EFC526] text-slate-950'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {g.pos}
-                    </span>
-                    <div className="truncate">
-                      <p className="truncate font-bold text-white">
-                        {g.jugador}{' '}
-                        <span className="font-mono text-[10px] text-slate-400">#{g.dorsal}</span>
-                      </p>
-                      <p className="truncate text-[10px] text-slate-400">{g.equipo}</p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-white">
+                      {g.pos}. {g.jugador}
+                    </p>
+                    <p className="truncate text-[10px] text-slate-400">{g.equipo}</p>
                   </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {g.golesHoy > 0 && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
-                        +{g.golesHoy} hoy
-                      </span>
-                    )}
-                    <span className="font-mono text-sm font-black text-white">
-                      {g.goles} <span className="text-[10px] font-normal text-slate-400">goles</span>
-                    </span>
-                  </div>
+                  <span className="font-mono font-black text-[#EFC526]">{g.goles}</span>
                 </div>
-              ))}
-            </div>
+              ))
+            )}
           </div>
 
-          {/* Ranking de Juego Limpio (Paz Deportiva) */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-400">
-                <Award className="h-4 w-4 text-emerald-400" />
-                Ranking Juego Limpio (Fair Play)
-              </h4>
-              <span className="text-[10px] text-slate-400">TA: -2 • TR: -5</span>
-            </div>
-
-            <div className="space-y-1.5">
-              {rankingFairPlay.slice(0, compact ? 4 : 5).map((fp, idx) => (
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-black uppercase text-white">
+              <Award className="h-4 w-4 text-emerald-400" />
+              Juego Limpio (Fair Play)
+            </h3>
+            {publicBoard.rankingFairPlay.length === 0 ? (
+              <p className="text-xs text-slate-400">Sin registros de Fair Play aún.</p>
+            ) : (
+              publicBoard.rankingFairPlay.slice(0, 5).map((f, idx) => (
                 <div
-                  key={fp.equipoId}
-                  className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 text-xs"
+                  key={f.equipoId}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-xs"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono text-[11px] font-bold text-emerald-400">
-                      #{idx + 1}
-                    </span>
-                    <span className="truncate font-semibold text-white">{fp.equipo}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {(fp.amarillasPartido > 0 || fp.rojasPartido > 0) && (
-                      <span className="text-[10px] text-amber-300 font-mono">
-                        {fp.amarillasPartido > 0 ? `${fp.amarillasPartido}🟨` : ''}
-                        {fp.rojasPartido > 0 ? ` ${fp.rojasPartido}🟥` : ''}
-                      </span>
-                    )}
-                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-xs font-black text-emerald-300">
-                      {fp.puntosFairPlay} pts
-                    </span>
-                  </div>
+                  <span className="truncate font-bold text-white">
+                    {idx + 1}. {f.equipo}
+                  </span>
+                  <span className="font-mono font-black text-emerald-400">{f.puntosFairPlay}</span>
                 </div>
-              ))}
-            </div>
+              ))
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-black uppercase text-white">
+              <ShieldAlert className="h-4 w-4 text-rose-400" />
+              Sanciones Vigentes
+            </h3>
+            {publicBoard.sancionesVigentes.length === 0 ? (
+              <p className="text-xs text-emerald-300">Sin jugadores sancionados.</p>
+            ) : (
+              publicBoard.sancionesVigentes.map((s) => (
+                <div
+                  key={s.carnetId}
+                  className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs"
+                >
+                  <p className="font-bold text-rose-200">
+                    {s.jugador} (#{s.dorsal} · {s.equipo})
+                  </p>
+                  <p className="text-[10px] text-rose-300/80">{s.motivoEstado}</p>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
-        {/* Live Match Feed Minuto a Minuto */}
-        <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-          <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-300">
-              <Activity className="h-3.5 w-3.5 text-[#EFC526]" />
-              Minuto a Minuto en Vivo (Sincronizado desde Cancha)
-            </span>
-            <span className="text-[10px] font-mono text-slate-400">
-              {publicMatch.eventosRecientes.length} eventos
-            </span>
-          </div>
-
-          <div className="space-y-1.5 max-h-32 overflow-y-auto">
-            {publicMatch.eventosRecientes.map((ev) => (
-              <div
-                key={ev.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-900/50 px-2.5 py-1.5 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono font-black text-[#EFC526]">{ev.minuto}'</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-black ${
-                      ev.tipo === 'GOL'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : ev.tipo === 'AMARILLA'
-                        ? 'bg-amber-400/20 text-amber-300'
-                        : ev.tipo === 'ROJA'
-                        ? 'bg-rose-500/20 text-rose-300'
-                        : 'bg-purple-500/20 text-purple-300'
-                    }`}
+        {/* Schedule + GPS */}
+        {publicBoard.programacion.length > 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-black uppercase text-white">
+              <Calendar className="h-4 w-4 text-sky-400" />
+              Programación del Piloto y Ubicación GPS
+            </h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {publicBoard.programacion.map((m) => {
+                const maps = getMapsLink(m.venueMapsUrl, m.venueLat, m.venueLng);
+                return (
+                  <div
+                    key={m.matchId}
+                    className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs flex items-center justify-between gap-2"
                   >
-                    {ev.tipo}
-                  </span>
-                  <span className="truncate font-bold text-white">{ev.jugador}</span>
-                  <span className="truncate text-[11px] text-slate-400">
-                    — {ev.equipo}
-                  </span>
-                </div>
-                <span className="hidden sm:inline font-mono text-[10px] text-slate-500">
-                  {ev.detalle}
-                </span>
-              </div>
-            ))}
+                    <div>
+                      <p className="font-bold text-white">
+                        {m.localTeamNombre} vs {m.visitorTeamNombre}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {m.fechaTorneo} · {m.venueNombre} · {m.estado}
+                      </p>
+                    </div>
+                    {maps && (
+                      <a
+                        href={maps}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-300"
+                      >
+                        <Navigation className="h-3 w-3" />
+                        GPS
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

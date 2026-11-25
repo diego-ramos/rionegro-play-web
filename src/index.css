@@ -29,10 +29,10 @@
     box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
   }
   25% {
-    box-shadow: 0 0 45px 12px rgba(16, 185, 129, 0.65);
+    box-shadow: 0 0 45px 12px rgba(16, 185, 129, 0.55);
   }
   50% {
-    box-shadow: 0 0 25px 6px rgba(239, 197, 38, 0.5);
+    box-shadow: 0 0 25px 6px rgba(22, 50, 92, 0.4);
   }
 }
 
@@ -41,7 +41,7 @@
     box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
   }
   30% {
-    box-shadow: 0 0 40px 10px rgba(245, 158, 11, 0.6);
+    box-shadow: 0 0 40px 10px rgba(245, 158, 11, 0.55);
   }
 }
 
@@ -57,18 +57,329 @@
   animation: cardFlash 1.2s ease-out;
 }
 
-/* Custom subtle scrollbars for split screen */
+/* ============================================================================
+   TEMA INSTITUCIONAL IMER RIONEGRO / GOV.CO (Sober, Clean, Government Standard)
+   Colors from official IMER portal:
+   - GOV.CO Bar: #3366CC
+   - IMER Navy Banner: #16325C
+   - IMER Cyan Accent: #009FE3
+   - IMER Brick Red: #A6192E / #C20E1A
+   - IMER Deep Heading Text: #0E2A47
+   ============================================================================ */
+.theme-imer {
+  background-color: #f4f6f9 !important;
+  color: #0e2a47 !important;
+}
+
+/* Surfaces & Cards in IMER Institutional Theme */
+.theme-imer .bg-slate-900,
+.theme-imer .bg-slate-900\/95,
+.theme-imer .bg-slate-900\/90,
+.theme-imer .bg-slate-900\/80,
+.theme-imer .bg-slate-900\/70,
+.theme-imer .bg-slate-900\/60,
+.theme-imer .bg-slate-900\/50 {
+  background-color: #ffffff !important;
+  background-image: none !important;
+}
+
+.theme-imer .bg-slate-950,
+.theme-imer .bg-slate-950\/95,
+.theme-imer .bg-slate-950\/90,
+.theme-imer .bg-slate-950\/80,
+.theme-imer .bg-slate-950\/70,
+.theme-imer .bg-slate-950\/60 {
+  background-color: #f8fafc !important;
+  background-image: none !important;
+}
+
+/* Keep JSON pre blocks dark navy for readability */
+.theme-imer pre.bg-slate-950,
+.theme-imer pre.bg-slate-900\/90 {
+  background-color: #0e2a47 !important;
+  color: #e2e8f0 !important;
+  border-color: #1e3a5f !important;
+}
+
+.theme-imer .bg-slate-800,
+.theme-imer .bg-slate-800\/90,
+.theme-imer .bg-slate-800\/80 {
+  background-color: #eef2f6 !important;
+}
+
+/* Subtle institutional borders instead of dark slate */
+.theme-imer .border-slate-800,
+.theme-imer .border-slate-800\/90,
+.theme-imer .border-slate-800\/80,
+.theme-imer .border-slate-800\/60,
+.theme-imer .border-slate-700,
+.theme-imer .border-slate-700\/80,
+.theme-imer .border-slate-600 {
+  border-color: #dbe2ea !important;
+}
+
+.theme-imer .divide-slate-800\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+
+/* Convert flashy dark gradients inside module banners to clean IMER white/navy cards */
+.theme-imer .from-slate-900,
+.theme-imer .from-slate-950,
+.theme-imer .from-slate-800 {
+  background-image: none !important;
+  background-color: #ffffff !important;
+}
+
+/* Top bar of Referee Console & Public Board -> Official IMER Navy (#16325C) */
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-950,
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-900 {
+  background-image: none !important;
+  background-color: #16325c !important;
+  color: #ffffff !important;
+}
+
+/* Team control pads in Referee Console -> clean light institutional cards */
+.theme-imer .from-\[\#C20E1A\]\/10.to-slate-950 {
+  background-image: none !important;
+  background-color: #fff5f5 !important;
+  border-color: #fecdd3 !important;
+}
+
+.theme-imer .from-sky-500\/10.to-slate-950 {
+  background-image: none !important;
+  background-color: #f0f9ff !important;
+  border-color: #bae6fd !important;
+}
+
+/* Typography in IMER Institutional Theme */
+.theme-imer .text-white,
+.theme-imer .hover\:text-white:hover {
+  color: #0e2a47 !important;
+}
+
+/* Preserve white text on solid dark/colored banners & buttons */
+.theme-imer .imer-solid-dark .text-white,
+.theme-imer .imer-solid-dark .hover\:text-white:hover,
+.theme-imer .imer-solid-dark,
+.theme-imer .from-\[\#C20E1A\] .text-white,
+.theme-imer .from-\[\#C20E1A\],
+.theme-imer .bg-\[\#C20E1A\],
+.theme-imer .bg-\[\#16325C\],
+.theme-imer .bg-\[\#16325C\] .text-white,
+.theme-imer .from-\[\#16325C\],
+.theme-imer .from-\[\#16325C\] .text-white,
+.theme-imer .bg-\[\#3366CC\],
+.theme-imer .bg-emerald-600,
+.theme-imer .bg-emerald-600 .text-white,
+.theme-imer .bg-sky-600,
+.theme-imer .bg-sky-600 .text-white,
+.theme-imer .bg-rose-500,
+.theme-imer .bg-rose-600,
+.theme-imer .bg-rose-600 .text-white,
+.theme-imer .from-emerald-600,
+.theme-imer .from-sky-600,
+.theme-imer .from-rose-700,
+.theme-imer .from-emerald-700 {
+  color: #ffffff !important;
+}
+
+.theme-imer .bg-\[\#009FE3\],
+.theme-imer .bg-\[\#EFC526\],
+.theme-imer .bg-amber-400,
+.theme-imer .bg-amber-500 {
+  color: #020617 !important;
+}
+
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-950 .text-white,
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-900 .text-white {
+  color: #ffffff !important;
+}
+
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-950 .text-rose-100\/90,
+.theme-imer .imer-solid-dark .text-rose-100\/90 {
+  color: #e2e8f0 !important;
+}
+
+.theme-imer .text-slate-100,
+.theme-imer .text-slate-200 {
+  color: #1e293b !important;
+}
+
+.theme-imer .text-slate-300 {
+  color: #334155 !important;
+}
+
+.theme-imer .text-slate-400,
+.theme-imer .text-slate-500 {
+  color: #475569 !important;
+}
+
+/* Soften dark alert surfaces into clean light institutional banners */
+.theme-imer .bg-rose-950\/60,
+.theme-imer .bg-rose-950\/40,
+.theme-imer .bg-rose-950\/35,
+.theme-imer .bg-rose-950\/30,
+.theme-imer .bg-rose-950\/25 {
+  background-color: #fef2f2 !important;
+}
+
+.theme-imer .bg-amber-950\/70,
+.theme-imer .bg-amber-950\/35,
+.theme-imer .bg-amber-950\/30 {
+  background-color: #fffbeb !important;
+}
+
+.theme-imer .bg-emerald-950\/60,
+.theme-imer .bg-emerald-950\/40,
+.theme-imer .bg-emerald-950\/35,
+.theme-imer .bg-emerald-950\/30 {
+  background-color: #ecfdf5 !important;
+}
+
+.theme-imer .bg-sky-950\/40 {
+  background-color: #f0f9ff !important;
+}
+
+.theme-imer .bg-black\/80 {
+  background-color: rgba(15, 23, 42, 0.55) !important;
+}
+
+.theme-imer .bg-black\/35,
+.theme-imer .bg-black\/30 {
+  background-color: rgba(14, 42, 71, 0.08) !important;
+}
+
+.theme-imer .imer-solid-dark .bg-black\/35,
+.theme-imer .imer-solid-dark .bg-black\/30,
+.theme-imer .imer-solid-dark .bg-black\/25 {
+  background-color: rgba(0, 0, 0, 0.3) !important;
+}
+
+.theme-imer .imer-solid-dark .bg-amber-950\/70 {
+  background-color: rgba(69, 26, 3, 0.88) !important;
+  color: #fef3c7 !important;
+}
+
+.theme-imer .imer-solid-dark .bg-amber-950\/70 .text-amber-300 {
+  color: #fcd34d !important;
+}
+
+/* Maintain light readable text inside dark mockups and solid dark elements */
+.theme-imer .imer-solid-dark pre,
+.theme-imer .imer-solid-dark .text-white,
+.theme-imer .imer-solid-dark .text-slate-100 {
+  color: #ffffff !important;
+}
+.theme-imer .imer-solid-dark .text-slate-200,
+.theme-imer .imer-solid-dark .text-slate-300,
+.theme-imer .imer-solid-dark .text-slate-400 {
+  color: #cbd5e1 !important;
+}
+.theme-imer .imer-solid-dark .text-slate-500 {
+  color: #e2e8f0 !important;
+}
+
+/* Replace bright yellow (#EFC526) text on white backgrounds with IMER Institutional Navy */
+.theme-imer .text-\[\#EFC526\] {
+  color: #16325c !important;
+}
+
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-950 .text-\[\#EFC526\],
+.theme-imer .from-\[\#C20E1A\].via-\[\#9e0b15\].to-slate-900 .text-\[\#EFC526\],
+.theme-imer .bg-\[\#16325C\] .text-\[\#EFC526\],
+.theme-imer .imer-solid-dark .text-\[\#EFC526\] {
+  color: #efc526 !important;
+}
+
+/* High-contrast institutional semantic shades on light cards */
+.theme-imer .text-emerald-400,
+.theme-imer .text-emerald-300,
+.theme-imer .text-emerald-200,
+.theme-imer .text-emerald-100 {
+  color: #065f46 !important;
+}
+
+.theme-imer .imer-solid-dark .text-emerald-200,
+.theme-imer .imer-solid-dark .text-emerald-300,
+.theme-imer .imer-solid-dark .text-emerald-400 {
+  color: #6ee7b7 !important;
+}
+
+.theme-imer .text-amber-400,
+.theme-imer .text-amber-300,
+.theme-imer .text-amber-200,
+.theme-imer .text-amber-100 {
+  color: #92400e !important;
+}
+
+.theme-imer .text-rose-400,
+.theme-imer .text-rose-300,
+.theme-imer .text-rose-200,
+.theme-imer .text-rose-100,
+.theme-imer .text-rose-100\/80,
+.theme-imer .text-rose-300\/80 {
+  color: #9f1239 !important;
+}
+
+.theme-imer .text-sky-400,
+.theme-imer .text-sky-300,
+.theme-imer .text-sky-200,
+.theme-imer .text-blue-200 {
+  color: #0369a1 !important;
+}
+
+.theme-imer .imer-solid-dark .text-blue-200 {
+  color: #bfdbfe !important;
+}
+
+/* Form inputs & selects in IMER theme */
+.theme-imer input,
+.theme-imer select,
+.theme-imer textarea {
+  background-color: #ffffff !important;
+  color: #0e2a47 !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Soften shadows in IMER Institutional mode */
+.theme-imer .shadow-2xl,
+.theme-imer .shadow-xl,
+.theme-imer .shadow-lg {
+  box-shadow: 0 2px 10px rgba(14, 42, 71, 0.06) !important;
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: rgba(15, 23, 42, 0.15);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.3);
+  background: rgba(100, 116, 139, 0.4);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(194, 14, 26, 0.7);
+  background: rgba(22, 50, 92, 0.7);
+}
+
+/* Google Places Autocomplete dropdown above modals */
+.pac-container {
+  z-index: 9999 !important;
+  border-radius: 0.75rem;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 12px 28px rgba(14, 42, 71, 0.18);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Keep Leaflet controls crisp inside IMER theme */
+.theme-imer .rionegro-map-canvas .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.82) !important;
+  color: #334155 !important;
+}
+
+.rionegro-map-pin-icon {
+  background: transparent !important;
+  border: none !important;
 }

@@ -1,0 +1,2080 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Crosshair,
+  Download,
+  FileCheck2,
+  KeyRound,
+  Link2,
+  Loader2,
+  Lock,
+  Map as MapIcon,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  ShieldAlert,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { computeImerCategoryFromBirthDate, PLAYER_POSITIONS } from '../config/env';
+import { useTournament } from '../context/TournamentContext';
+import { apiClient } from '../services/apiClient';
+import {
+  BackendActaSummary,
+  BackendPlayer,
+  BackendTeam,
+  BackendVenue,
+  UpdatePlayerPayload,
+} from '../types/rionegroPlay';
+import {
+  areSameCoordinates,
+  buildGoogleMapsUrl,
+  formatCoord,
+  isGenericMunicipalAddress,
+  normalizeVenueText,
+  parseMapInput,
+} from '../utils/mapLinks';
+import { VenueMapPickerModal, VenueMapSelection } from './VenueMapPickerModal';
+
+type AdminSubTab = 'canchas' | 'equipos' | 'partidos' | 'actas' | 'cierre';
+
+export const AdminPanelModule: React.FC = () => {
+  const {
+    authSession,
+    openLoginModal,
+    venues,
+    teams,
+    players,
+    matches,
+    selectedCategoria,
+    setSelectedCategoria,
+    availableCategories,
+    refreshPilotData,
+    setActiveTab,
+  } = useTournament();
+
+  const [subTab, setSubTab] = useState<AdminSubTab>('canchas');
+  const [actas, setActas] = useState<BackendActaSummary[]>([]);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Venue form
+  const [venueName, setVenueName] = useState('');
+  const [venueAddress, setVenueAddress] = useState('');
+  const [venueLat, setVenueLat] = useState('');
+  const [venueLng, setVenueLng] = useState('');
+  const [venueMapLinkInput, setVenueMapLinkInput] = useState('');
+  const [editingVenueId, setEditingVenueId] = useState<string | null>(null);
+  const [confirmDeleteVenueId, setConfirmDeleteVenueId] = useState<string | null>(null);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [locatingVenueGps, setLocatingVenueGps] = useState(false);
+
+  // Team form & filter
+  const [teamName, setTeamName] = useState('');
+  const [teamBarrio, setTeamBarrio] = useState('');
+  const [teamCategoria, setTeamCategoria] = useState(selectedCategoria);
+  const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
+  const [confirmDeleteTeamId, setConfirmDeleteTeamId] = useState<string | null>(null);
+  const [selectedTeamFilterId, setSelectedTeamFilterId] = useState<string>('ALL');
+  const [playerSearchQuery, setPlayerSearchQuery] = useState('');
+
+  // Player edit modal & delete confirmation
+  const [confirmDeletePlayerId, setConfirmDeletePlayerId] = useState<string | null>(null);
+  const [editingPlayer, setEditingPlayer] = useState<BackendPlayer | null>(null);
+  const [editPlayerNombres, setEditPlayerNombres] = useState('');
+  const [editPlayerApellidos, setEditPlayerApellidos] = useState('');
+  const [editPlayerTipoDoc, setEditPlayerTipoDoc] = useState('TI');
+  const [editPlayerNumDoc, setEditPlayerNumDoc] = useState('');
+  const [editPlayerFechaNac, setEditPlayerFechaNac] = useState('');
+  const [editPlayerCategoria, setEditPlayerCategoria] = useState('');
+  const [editPlayerClubId, setEditPlayerClubId] = useState('');
+  const [editPlayerDorsal, setEditPlayerDorsal] = useState('');
+  const [editPlayerPosicion, setEditPlayerPosicion] = useState('');
+  const [editPlayerEpsEntidad, setEditPlayerEpsEntidad] = useState('');
+  const [editPlayerEpsEstado, setEditPlayerEpsEstado] = useState('ACTIVO');
+  const [editPlayerAcudienteNombre, setEditPlayerAcudienteNombre] = useState('');
+  const [editPlayerAcudienteTelefono, setEditPlayerAcudienteTelefono] = useState('');
+  const [editPlayerEstado, setEditPlayerEstado] = useState<'HABILITADO' | 'SANCIONADO' | 'INHABILITADO'>('HABILITADO');
+  const [editPlayerMotivo, setEditPlayerMotivo] = useState('');
+  const [editPlayerError, setEditPlayerError] = useState<string | null>(null);
+
+  // Match form
+  const [matchCategoria, setMatchCategoria] = useState(selectedCategoria);
+  const [matchLocalId, setMatchLocalId] = useState('');
+  const [matchVisitorId, setMatchVisitorId] = useState('');
+  const [matchVenueId, setMatchVenueId] = useState('');
+  const [matchFecha, setMatchFecha] = useState('Jornada Piloto 1');
+  const [matchScheduled, setMatchScheduled] = useState('2026-11-28T14:00');
+  const [matchReferee, setMatchReferee] = useState('Carlos Mario Gómez');
+
+  // Purge confirmation
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+
+  const isAdmin = authSession?.role === 'ADMIN_IMER';
+  const teamsInMatchCategory = useMemo(
+    () =>
+      teams.filter((t) => t.categoriaId.toLowerCase() === matchCategoria.toLowerCase()),
+    [teams, matchCategoria]
+  );
+
+  const teamById = useMemo(
+    () => new Map<string, BackendTeam>(teams.map((t) => [t.id, t])),
+    [teams]
+  );
+
+  const playerCountByTeamId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of players) {
+      counts.set(p.clubId, (counts.get(p.clubId) || 0) + 1);
+    }
+    return counts;
+  }, [players]);
+
+  const unassignedPlayersCount = useMemo(
+    () => players.filter((p) => !teamById.has(p.clubId)).length,
+    [players, teamById]
+  );
+
+  const filteredPlayers = useMemo(() => {
+    const q = playerSearchQuery.trim().toLowerCase();
+    return players.filter((p) => {
+      if (selectedTeamFilterId === 'UNASSIGNED') {
+        if (teamById.has(p.clubId)) return false;
+      } else if (selectedTeamFilterId !== 'ALL') {
+        if (p.clubId !== selectedTeamFilterId) return false;
+      }
+      if (!q) return true;
+      const fullName = `${p.nombres} ${p.apellidos}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        p.numeroDocumento.toLowerCase().includes(q) ||
+        String(p.dorsal).includes(q) ||
+        p.clubNombre.toLowerCase().includes(q) ||
+        p.categoriaId.toLowerCase().includes(q)
+      );
+    });
+  }, [players, selectedTeamFilterId, playerSearchQuery, teamById]);
+
+  const derivedFromBirthDate = useMemo(
+    () => computeImerCategoryFromBirthDate(editPlayerFechaNac),
+    [editPlayerFechaNac]
+  );
+
+  const isEditBirthOutOfRange = derivedFromBirthDate?.categoryId === 'FUERA_DE_RANGO';
+
+  const effectiveEditCategoria = useMemo(() => {
+    if (derivedFromBirthDate && derivedFromBirthDate.categoryId !== 'FUERA_DE_RANGO') {
+      return derivedFromBirthDate.categoryId;
+    }
+    return editPlayerCategoria;
+  }, [derivedFromBirthDate, editPlayerCategoria]);
+
+  const compatibleEditTeams = useMemo(
+    () =>
+      teams.filter(
+        (t) => t.categoriaId.toLowerCase() === effectiveEditCategoria.toLowerCase()
+      ),
+    [teams, effectiveEditCategoria]
+  );
+
+  const selectedEditTeam = teamById.get(editPlayerClubId);
+
+  const isEditCategoryValid = Boolean(
+    selectedEditTeam &&
+      effectiveEditCategoria &&
+      !isEditBirthOutOfRange &&
+      selectedEditTeam.categoriaId.toLowerCase() === effectiveEditCategoria.toLowerCase()
+  );
+
+  const parsedEditDorsal = editPlayerDorsal.trim() ? Number(editPlayerDorsal.trim()) : NaN;
+  const isEditDorsalValid =
+    Number.isInteger(parsedEditDorsal) && parsedEditDorsal >= 1 && parsedEditDorsal <= 99;
+
+  const editTeamPlayers = useMemo(
+    () =>
+      editingPlayer
+        ? players.filter((p) => p.id !== editingPlayer.id && p.clubId === editPlayerClubId)
+        : [],
+    [players, editingPlayer, editPlayerClubId]
+  );
+
+  const editDorsalConflict =
+    editingPlayer && isEditDorsalValid
+      ? editTeamPlayers.find((p) => p.dorsal === parsedEditDorsal)
+      : undefined;
+
+  const editOccupiedDorsals = useMemo(
+    () => [...new Set(editTeamPlayers.map((p) => p.dorsal))].sort((a, b) => a - b),
+    [editTeamPlayers]
+  );
+
+  const isCustomLegacyPos =
+    Boolean(editPlayerPosicion) &&
+    !PLAYER_POSITIONS.some((pos) => pos === editPlayerPosicion);
+
+  const normalizedEditPhone = editPlayerAcudienteTelefono.replace(/\D/g, '');
+  const isEditPhoneValid =
+    normalizedEditPhone.length >= 10 && normalizedEditPhone.length <= 15;
+
+  useEffect(() => {
+    if (
+      selectedTeamFilterId !== 'ALL' &&
+      selectedTeamFilterId !== 'UNASSIGNED' &&
+      !teams.some((t) => t.id === selectedTeamFilterId)
+    ) {
+      setSelectedTeamFilterId('ALL');
+    }
+  }, [teams, selectedTeamFilterId]);
+
+  useEffect(() => {
+    if (isAdmin && subTab === 'actas') {
+      apiClient
+        .listActas()
+        .then(setActas)
+        .catch(() => setActas([]));
+    }
+  }, [isAdmin, subTab]);
+
+  useEffect(() => {
+    if (teamsInMatchCategory.length >= 2) {
+      const localValid = teamsInMatchCategory.some((t) => t.id === matchLocalId);
+      const visitorValid = teamsInMatchCategory.some((t) => t.id === matchVisitorId);
+      const nextLocal = localValid ? matchLocalId : teamsInMatchCategory[0].id;
+      const nextVisitor =
+        visitorValid && matchVisitorId !== nextLocal
+          ? matchVisitorId
+          : teamsInMatchCategory.find((t) => t.id !== nextLocal)?.id || '';
+      if (nextLocal !== matchLocalId) setMatchLocalId(nextLocal);
+      if (nextVisitor !== matchVisitorId) setMatchVisitorId(nextVisitor);
+    } else {
+      if (matchLocalId !== '') setMatchLocalId('');
+      if (matchVisitorId !== '') setMatchVisitorId('');
+    }
+    if (venues.length >= 1 && !venues.some((v) => v.id === matchVenueId)) {
+      setMatchVenueId(venues[0].id);
+    } else if (venues.length === 0 && matchVenueId !== '') {
+      setMatchVenueId('');
+    }
+  }, [teamsInMatchCategory, venues, matchLocalId, matchVisitorId, matchVenueId]);
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-xl rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center space-y-4">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-500/15 border border-sky-500/40 text-sky-400">
+          <Lock className="h-7 w-7" />
+        </div>
+        <h2 className="text-xl font-black text-white">Panel de Administración del Piloto</h2>
+        <p className="text-sm text-slate-300">
+          Esta sección requiere rol <strong>ADMIN_IMER</strong> para gestionar canchas GPS, equipos, programación, sanciones, exportación de datos y cierre (Cláusula 11ª).
+        </p>
+        <button
+          type="button"
+          onClick={() => openLoginModal('ADMIN_IMER')}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#16325C] hover:bg-blue-900 px-5 py-3 text-xs font-black text-white cursor-pointer"
+        >
+          <KeyRound className="h-4 w-4 text-[#EFC526]" />
+          Ingresar con PIN ADMIN_IMER
+        </button>
+      </div>
+    );
+  }
+
+  const runAction = async (fn: () => Promise<void>, successMessage: string) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await fn();
+      await refreshPilotData();
+      setFeedback(successMessage);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error ejecutando operación');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetVenueForm = () => {
+    setEditingVenueId(null);
+    setVenueName('');
+    setVenueAddress('');
+    setVenueLat('');
+    setVenueLng('');
+    setVenueMapLinkInput('');
+  };
+
+  const handleSaveVenue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    const trimmedName = venueName.trim();
+    const trimmedAddress = venueAddress.trim();
+    const parsedLat = parseFloat(venueLat);
+    const parsedLng = parseFloat(venueLng);
+
+    if (!trimmedName) {
+      setErrorMsg('El nombre del escenario es obligatorio.');
+      return;
+    }
+    if (!trimmedAddress) {
+      setErrorMsg('La dirección o barrio es obligatoria. Ingrésala o selecciónala en el mapa.');
+      return;
+    }
+    if (
+      venueLat.trim() === '' ||
+      venueLng.trim() === '' ||
+      !Number.isFinite(parsedLat) ||
+      !Number.isFinite(parsedLng) ||
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLng < -180 ||
+      parsedLng > 180
+    ) {
+      setErrorMsg(
+        'Debes indicar latitud y longitud válidas (usa "Seleccionar punto en mapa", "Mi GPS" o pega un enlace de Google Maps).'
+      );
+      return;
+    }
+
+    const normalizedName = normalizeVenueText(trimmedName);
+    const normalizedAddress = normalizeVenueText(trimmedAddress);
+    const checkAddressDuplicate = !isGenericMunicipalAddress(trimmedAddress);
+    const duplicate = venues.find((v) => {
+      if (editingVenueId && v.id === editingVenueId) return false;
+      return (
+        normalizeVenueText(v.nombre) === normalizedName ||
+        (checkAddressDuplicate && normalizeVenueText(v.direccion) === normalizedAddress) ||
+        areSameCoordinates(v.lat, v.lng, parsedLat, parsedLng)
+      );
+    });
+
+    if (duplicate) {
+      if (normalizeVenueText(duplicate.nombre) === normalizedName) {
+        setErrorMsg(`Ya existe un escenario registrado con el nombre "${duplicate.nombre}".`);
+      } else if (
+        checkAddressDuplicate &&
+        normalizeVenueText(duplicate.direccion) === normalizedAddress
+      ) {
+        setErrorMsg(
+          `Ya existe un escenario registrado con esa misma dirección ("${duplicate.nombre}").`
+        );
+      } else {
+        setErrorMsg(
+          `Ya existe un escenario registrado en esas mismas coordenadas ("${duplicate.nombre}").`
+        );
+      }
+      return;
+    }
+
+    const wasEditing = Boolean(editingVenueId);
+    await runAction(async () => {
+      await apiClient.upsertVenue({
+        id: editingVenueId ?? undefined,
+        nombre: trimmedName,
+        direccion: trimmedAddress,
+        lat: parsedLat,
+        lng: parsedLng,
+        googleMapsUrl: buildGoogleMapsUrl(parsedLat, parsedLng),
+      });
+      resetVenueForm();
+    }, wasEditing ? 'Escenario GPS actualizado correctamente.' : 'Cancha GPS guardada correctamente.');
+  };
+
+  const handleStartEditVenue = (venue: BackendVenue) => {
+    setEditingVenueId(venue.id);
+    setVenueName(venue.nombre);
+    setVenueAddress(venue.direccion);
+    setVenueLat(formatCoord(venue.lat));
+    setVenueLng(formatCoord(venue.lng));
+    setVenueMapLinkInput('');
+    setConfirmDeleteVenueId(null);
+    setErrorMsg(null);
+    setFeedback(null);
+  };
+
+  const handleDeleteVenue = async (venue: BackendVenue) => {
+    await runAction(async () => {
+      await apiClient.deleteVenue(venue.id);
+      if (editingVenueId === venue.id) {
+        resetVenueForm();
+      }
+      setConfirmDeleteVenueId(null);
+    }, `Escenario "${venue.nombre}" eliminado correctamente.`);
+  };
+
+  const handleVenueMapConfirm = (selection: VenueMapSelection) => {
+    setVenueLat(formatCoord(selection.lat));
+    setVenueLng(formatCoord(selection.lng));
+    if (selection.applySuggestedName && selection.suggestedName) {
+      setVenueName(selection.suggestedName);
+    }
+    if (selection.applySuggestedAddress && selection.suggestedAddress) {
+      setVenueAddress(selection.suggestedAddress);
+    }
+    setErrorMsg(null);
+    setFeedback(
+      `Ubicación seleccionada en mapa (${formatCoord(selection.lat)}, ${formatCoord(selection.lng)}).`
+    );
+  };
+
+  const handleVenueMapLinkChange = (value: string) => {
+    setVenueMapLinkInput(value);
+    const parsed = parseMapInput(value);
+    if (parsed) {
+      setVenueLat(formatCoord(parsed.lat));
+      setVenueLng(formatCoord(parsed.lng));
+      if (parsed.label && !venueName.trim()) {
+        setVenueName(parsed.label);
+      }
+      setErrorMsg(null);
+      setFeedback(
+        `Coordenadas extraídas del enlace (${formatCoord(parsed.lat)}, ${formatCoord(parsed.lng)}).`
+      );
+    }
+  };
+
+  const handleQuickVenueGps = () => {
+    if (!navigator.geolocation) {
+      setFeedback(null);
+      setErrorMsg('Tu navegador no soporta geolocalización GPS.');
+      return;
+    }
+    setLocatingVenueGps(true);
+    setErrorMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingVenueGps(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setVenueLat(formatCoord(lat));
+        setVenueLng(formatCoord(lng));
+        setFeedback(`Ubicación GPS actual capturada (${formatCoord(lat)}, ${formatCoord(lng)}).`);
+      },
+      (err) => {
+        setLocatingVenueGps(false);
+        setFeedback(null);
+        setErrorMsg(
+          err.code === err.PERMISSION_DENIED
+            ? 'Permiso de ubicación denegado. Puedes elegir el punto manualmente en el mapa.'
+            : 'No se pudo obtener la ubicación GPS actual.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const resetTeamForm = () => {
+    setEditingTeamId(null);
+    setTeamName('');
+    setTeamBarrio('');
+    setTeamCategoria(selectedCategoria);
+  };
+
+  const handleSaveTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    const trimmedName = teamName.trim();
+    const trimmedBarrio = teamBarrio.trim();
+    const trimmedCategoria = teamCategoria.trim() || selectedCategoria;
+
+    if (!trimmedName) {
+      setErrorMsg('El nombre del club o escuela es obligatorio.');
+      return;
+    }
+
+    const normalizedName = normalizeVenueText(trimmedName);
+    const normalizedCat = normalizeVenueText(trimmedCategoria);
+    const duplicate = teams.find((t) => {
+      if (editingTeamId && t.id === editingTeamId) return false;
+      return (
+        normalizeVenueText(t.nombre) === normalizedName &&
+        normalizeVenueText(t.categoriaId) === normalizedCat
+      );
+    });
+
+    if (duplicate) {
+      setErrorMsg(
+        `Ya existe un equipo llamado "${duplicate.nombre}" en la categoría ${duplicate.categoriaId}.`
+      );
+      return;
+    }
+
+    const wasEditing = Boolean(editingTeamId);
+    await runAction(async () => {
+      await apiClient.upsertTeam({
+        id: editingTeamId ?? undefined,
+        nombre: trimmedName,
+        barrio: trimmedBarrio || 'Rionegro',
+        categoriaId: trimmedCategoria,
+      });
+      setSelectedCategoria(trimmedCategoria);
+      resetTeamForm();
+    }, wasEditing ? 'Equipo actualizado y tablero sincronizado.' : 'Equipo guardado y tablero actualizado.');
+  };
+
+  const handleStartEditTeam = (team: BackendTeam) => {
+    setEditingTeamId(team.id);
+    setTeamName(team.nombre);
+    setTeamBarrio(team.barrio);
+    setTeamCategoria(team.categoriaId);
+    setConfirmDeleteTeamId(null);
+    setErrorMsg(null);
+    setFeedback(null);
+  };
+
+  const handleDeleteTeam = async (team: BackendTeam) => {
+    await runAction(async () => {
+      await apiClient.deleteTeam(team.id);
+      if (editingTeamId === team.id) {
+        resetTeamForm();
+      }
+      if (selectedTeamFilterId === team.id) {
+        setSelectedTeamFilterId('ALL');
+      }
+      setConfirmDeleteTeamId(null);
+    }, `Equipo "${team.nombre} (${team.categoriaId})" eliminado correctamente.`);
+  };
+
+  const handleQuickAssignPlayerTeam = async (player: BackendPlayer, nextClubId: string) => {
+    if (!nextClubId || nextClubId === player.clubId) return;
+    const targetTeam = teamById.get(nextClubId);
+    if (targetTeam && targetTeam.categoriaId.toLowerCase() !== player.categoriaId.toLowerCase()) {
+      setFeedback(null);
+      setErrorMsg(
+        `Regla de categoría IMER: ${player.nombres} ${player.apellidos} pertenece a categoría ${player.categoriaId} y no puede asociarse a "${targetTeam.nombre}" (${targetTeam.categoriaId}).`
+      );
+      return;
+    }
+    const dorsalConflict = players.find(
+      (other) =>
+        other.id !== player.id && other.clubId === nextClubId && other.dorsal === player.dorsal
+    );
+    if (dorsalConflict && targetTeam) {
+      setFeedback(null);
+      setErrorMsg(
+        `No se puede mover a ${player.nombres} ${player.apellidos} al equipo "${targetTeam.nombre}": el dorsal #${player.dorsal} ya está ocupado por ${dorsalConflict.nombres} ${dorsalConflict.apellidos}. Edita su dorsal primero.`
+      );
+      return;
+    }
+    await runAction(
+      async () => {
+        await apiClient.updatePlayer(player.id, { clubId: nextClubId });
+      },
+      targetTeam
+        ? `${player.nombres} ${player.apellidos} asociado a ${targetTeam.nombre} (${targetTeam.categoriaId}).`
+        : 'Equipo del deportista actualizado.'
+    );
+  };
+
+  const handleStartEditPlayer = (player: BackendPlayer) => {
+    setEditingPlayer(player);
+    setEditPlayerNombres(player.nombres);
+    setEditPlayerApellidos(player.apellidos);
+    setEditPlayerTipoDoc(player.tipoDocumento || 'TI');
+    setEditPlayerNumDoc(player.numeroDocumento || '');
+    setEditPlayerFechaNac(player.fechaNacimiento || '');
+    setEditPlayerCategoria(player.categoriaId || selectedCategoria);
+    setEditPlayerClubId(player.clubId || '');
+    setEditPlayerDorsal(player.dorsal ? String(player.dorsal) : '');
+    setEditPlayerPosicion(
+      player.posicion && player.posicion !== 'Sin definir' && player.posicion !== 'Jugador'
+        ? player.posicion
+        : ''
+    );
+    setEditPlayerEpsEntidad(player.epsEntidad || '');
+    setEditPlayerEpsEstado(player.epsEstado || 'ACTIVO');
+    setEditPlayerAcudienteNombre(player.acudienteNombre || '');
+    setEditPlayerAcudienteTelefono(player.acudienteTelefono || '');
+    setEditPlayerEstado(
+      player.estadoDeportivo === 'SANCIONADO'
+        ? 'SANCIONADO'
+        : player.estadoDeportivo === 'INHABILITADO'
+        ? 'INHABILITADO'
+        : 'HABILITADO'
+    );
+    setEditPlayerMotivo(player.motivoEstado || '');
+    setEditPlayerError(null);
+    setConfirmDeletePlayerId(null);
+  };
+
+  const handleSavePlayerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlayer) return;
+    setEditPlayerError(null);
+
+    if (!editPlayerNombres.trim()) {
+      setEditPlayerError('El nombre del deportista es obligatorio.');
+      return;
+    }
+    if (!editPlayerNumDoc.trim()) {
+      setEditPlayerError('El número de documento es obligatorio.');
+      return;
+    }
+    if (isEditBirthOutOfRange) {
+      setEditPlayerError(
+        'La fecha de nacimiento está fuera del rango de categorías IMER (5 a 18 años).'
+      );
+      return;
+    }
+    if (!isEditCategoryValid) {
+      setEditPlayerError(
+        `Regla de categoría IMER: el deportista pertenece a categoría ${effectiveEditCategoria} y debe asociarse a un equipo de esa categoría.`
+      );
+      return;
+    }
+    if (!isEditDorsalValid) {
+      setEditPlayerError('El dorsal es obligatorio y debe ser un número entero entre 1 y 99.');
+      return;
+    }
+    if (editDorsalConflict) {
+      setEditPlayerError(
+        `El dorsal #${parsedEditDorsal} ya está ocupado por ${editDorsalConflict.nombres} ${editDorsalConflict.apellidos} en este equipo.`
+      );
+      return;
+    }
+    if (!isEditPhoneValid) {
+      setEditPlayerError(
+        'El teléfono / WhatsApp del acudiente es obligatorio y debe contener entre 10 y 15 dígitos.'
+      );
+      return;
+    }
+
+    const payload: UpdatePlayerPayload = {
+      nombres: editPlayerNombres.trim(),
+      apellidos: editPlayerApellidos.trim(),
+      tipoDocumento: editPlayerTipoDoc,
+      numeroDocumento: editPlayerNumDoc.trim(),
+      fechaNacimiento: editPlayerFechaNac.trim(),
+      categoriaId: effectiveEditCategoria,
+      clubId: editPlayerClubId,
+      dorsal: parsedEditDorsal,
+      posicion: editPlayerPosicion.trim() || 'Sin definir',
+      epsEntidad: editPlayerEpsEntidad.trim() || 'EPS VERIFICADA',
+      epsEstado: editPlayerEpsEstado,
+      acudienteNombre: editPlayerAcudienteNombre.trim(),
+      acudienteTelefono: normalizedEditPhone,
+      estadoDeportivo: editPlayerEstado,
+      motivoEstado: editPlayerMotivo.trim(),
+    };
+
+    setErrorMsg(null);
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await apiClient.updatePlayer(editingPlayer.id, payload);
+      await refreshPilotData();
+      setFeedback(
+        `Deportista "${editPlayerNombres.trim().toUpperCase()} ${editPlayerApellidos
+          .trim()
+          .toUpperCase()}" actualizado correctamente.`
+      );
+      setEditingPlayer(null);
+    } catch (err: unknown) {
+      setEditPlayerError(
+        err instanceof Error ? err.message : 'No fue posible actualizar el deportista.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePlayer = async (player: BackendPlayer) => {
+    await runAction(async () => {
+      await apiClient.deletePlayer(player.id);
+      if (editingPlayer?.id === player.id) {
+        setEditingPlayer(null);
+      }
+      setConfirmDeletePlayerId(null);
+    }, `Deportista "${player.nombres} ${player.apellidos}" eliminado correctamente.`);
+  };
+
+  const handleCreateMatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runAction(async () => {
+      await apiClient.upsertMatch({
+        categoriaId: matchCategoria,
+        localTeamId: matchLocalId,
+        visitorTeamId: matchVisitorId,
+        venueId: matchVenueId,
+        fechaTorneo: matchFecha,
+        scheduledAtISO: new Date(matchScheduled).toISOString(),
+        arbitroNombre: matchReferee,
+      });
+      setSelectedCategoria(matchCategoria);
+    }, 'Partido programado correctamente.');
+  };
+
+  const handleTogglePlayerStatus = async (
+    playerId: string,
+    nextStatus: 'HABILITADO' | 'SANCIONADO'
+  ) => {
+    await runAction(async () => {
+      await apiClient.updatePlayerStatus(
+        playerId,
+        nextStatus,
+        nextStatus === 'HABILITADO'
+          ? 'Habilitado por administración IMER'
+          : 'Sanción administrativa registrada en panel'
+      );
+    }, `Estado del jugador actualizado a ${nextStatus}.`);
+  };
+
+  const handleExportCsv = async () => {
+    setErrorMsg(null);
+    try {
+      const csv = await apiClient.exportCsv();
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rionegro-play-piloto-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setFeedback('Archivo CSV descargado.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo exportar CSV');
+    }
+  };
+
+  const handleExportJson = async () => {
+    setErrorMsg(null);
+    try {
+      const json = await apiClient.exportJson();
+      const blob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rionegro-play-piloto-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setFeedback('Archivo JSON descargado.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo exportar JSON');
+    }
+  };
+
+  const handlePurge = async () => {
+    if (purgeConfirmText.trim().toUpperCase() !== 'PURGAR') return;
+    await runAction(async () => {
+      const res = await apiClient.purgePilotData();
+      setPurgeConfirmText('');
+      setActas([]);
+      setFeedback(
+        `Purga Cláusula 11ª completada: ${res.deletedPlayers} jugadores, ${res.deletedMatches} partidos, ${res.deletedBoards} tableros eliminados.`
+      );
+    }, 'Datos personales del piloto eliminados según Cláusula 11ª.');
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-widest text-sky-400">
+            Operación Piloto IMER • Rol {authSession.role}
+          </span>
+          <h2 className="text-xl font-black text-white">Panel de Administración Básico</h2>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'canchas', label: '1. Canchas GPS', icon: <MapPin className="h-3.5 w-3.5" /> },
+            { id: 'equipos', label: '2. Equipos y Jugadores', icon: <Users className="h-3.5 w-3.5" /> },
+            { id: 'partidos', label: '3. Partidos', icon: <Calendar className="h-3.5 w-3.5" /> },
+            { id: 'actas', label: '4. Actas y Veeduría', icon: <FileCheck2 className="h-3.5 w-3.5" /> },
+            { id: 'cierre', label: '5. Exportar / Purga', icon: <Download className="h-3.5 w-3.5" /> },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id as AdminSubTab)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold cursor-pointer ${
+                subTab === t.id
+                  ? 'bg-[#009FE3] text-slate-950'
+                  : 'bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-4 py-2.5 text-xs font-bold text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-2.5 text-xs font-bold text-rose-200 flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {/* 1. CANCHAS GPS */}
+      {subTab === 'canchas' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <form
+            onSubmit={handleSaveVenue}
+            className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white">
+                {editingVenueId ? 'Editar Escenario con GPS' : 'Registrar Escenario con GPS'}
+              </h3>
+              {editingVenueId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetVenueForm();
+                    setErrorMsg(null);
+                    setFeedback(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:border-slate-500 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                  Cancelar edición
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                Nombre del escenario *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Nombre (ej. Campo Santander)"
+                value={venueName}
+                onChange={(e) => setVenueName(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                Dirección / Barrio *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ej. Calle 47 #50-20, Centro (o selecciona en mapa)"
+                value={venueAddress}
+                onChange={(e) => setVenueAddress(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            {/* Selector interactivo de mapa (Google Maps + Respaldo Leaflet) y GPS */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setMapPickerOpen(true)}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#16325C] hover:bg-blue-900 px-3.5 py-2 text-xs font-black text-white cursor-pointer"
+              >
+                <MapIcon className="h-4 w-4 text-[#EFC526]" />
+                Seleccionar punto en mapa
+              </button>
+              <button
+                type="button"
+                onClick={handleQuickVenueGps}
+                disabled={locatingVenueGps}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:border-sky-400 px-3 py-2 text-xs font-extrabold text-sky-300 cursor-pointer"
+                title="Usar mi ubicación GPS actual"
+              >
+                {locatingVenueGps ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Crosshair className="h-3.5 w-3.5" />
+                )}
+                Mi GPS
+              </button>
+            </div>
+
+            <div className="relative">
+              <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={venueMapLinkInput}
+                onChange={(e) => handleVenueMapLinkChange(e.target.value)}
+                placeholder="Opcional: pega un enlace de Google Maps para extraer lat/lng"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-400">Latitud *</label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  placeholder="Ej. 6.153600"
+                  value={venueLat}
+                  onChange={(e) => setVenueLat(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-400">Longitud *</label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  placeholder="Ej. -75.374200"
+                  value={venueLng}
+                  onChange={(e) => setVenueLng(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+            >
+              {editingVenueId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              {editingVenueId ? 'Guardar Cambios' : 'Guardar Cancha GPS'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+            <h3 className="text-sm font-black text-white">Canchas Registradas ({venues.length})</h3>
+            {venues.length === 0 ? (
+              <p className="text-xs text-slate-400">No hay canchas guardadas en el backend aún.</p>
+            ) : (
+              <div className="space-y-2">
+                {venues.map((v) => (
+                  <div
+                    key={v.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-slate-950 px-3.5 py-2.5 text-xs ${
+                      editingVenueId === v.id
+                        ? 'border-sky-500 ring-1 ring-sky-500/40'
+                        : 'border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-white truncate">{v.nombre}</p>
+                      <p className="text-slate-400 truncate">
+                        {v.direccion} • ({v.lat}, {v.lng})
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <a
+                        href={v.googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-300"
+                      >
+                        <MapPin className="h-3 w-3" />
+                        Ver Mapa
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditVenue(v)}
+                        disabled={busy}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                        title="Editar escenario"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Editar
+                      </button>
+
+                      {confirmDeleteVenueId === v.id ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
+                          <span>¿Eliminar?</span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteVenue(v)}
+                            className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
+                          >
+                            Sí
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteVenueId(null)}
+                            className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteVenueId(v.id)}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
+                          title="Eliminar escenario"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Eliminar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. EQUIPOS Y JUGADORES */}
+      {subTab === 'equipos' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
+          <form
+            onSubmit={handleSaveTeam}
+            className="lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white">
+                {editingTeamId ? 'Editar Equipo' : 'Crear Equipo'}
+              </h3>
+              {editingTeamId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTeamForm();
+                    setErrorMsg(null);
+                    setFeedback(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:border-slate-500 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                  Cancelar edición
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                Nombre del Club / Escuela *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ej. Forjadores"
+                value={teamName}
+                onChange={(e) => setTeamName(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                Barrio / Vereda
+              </label>
+              <input
+                type="text"
+                placeholder="Ej. El Porvenir"
+                value={teamBarrio}
+                onChange={(e) => setTeamBarrio(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                Categoría *
+              </label>
+              <select
+                value={teamCategoria}
+                onChange={(e) => setTeamCategoria(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                {availableCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    Categoría: {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+            >
+              {editingTeamId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              {editingTeamId ? 'Guardar Cambios' : 'Guardar Equipo'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('inscripcion-ia')}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-bold text-sky-300 hover:border-sky-400 cursor-pointer"
+            >
+              Inscribir Deportista con IA →
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-5">
+            {/* Registered Teams */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-white">Equipos ({teams.length})</h3>
+                <span className="text-[11px] text-slate-400">
+                  Haz clic en un equipo para ver su nómina o edita/elimina
+                </span>
+              </div>
+
+              {teams.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Aún no hay equipos registrados en el backend del piloto.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {teams.map((t) => {
+                    const count = playerCountByTeamId.get(t.id) || 0;
+                    const isEditingThis = editingTeamId === t.id;
+                    const isFiltered = selectedTeamFilterId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-slate-950 px-3.5 py-2.5 text-xs ${
+                          isEditingThis
+                            ? 'border-sky-500 ring-1 ring-sky-500/40'
+                            : isFiltered
+                            ? 'border-emerald-500/60 ring-1 ring-emerald-500/30'
+                            : 'border-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-white truncate">{t.nombre}</span>
+                            <span className="rounded bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-black text-sky-300">
+                              {t.categoriaId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedTeamFilterId(isFiltered ? 'ALL' : t.id)
+                              }
+                              className={`rounded border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                                isFiltered
+                                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
+                              }`}
+                              title="Filtrar deportistas de este equipo"
+                            >
+                              {count} {count === 1 ? 'deportista' : 'deportistas'}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            Barrio/Vereda: {t.barrio || 'Rionegro'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTeamFilterId(isFiltered ? 'ALL' : t.id)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                              isFiltered
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
+                            }`}
+                          >
+                            <Users className="h-3 w-3" />
+                            {isFiltered ? 'Viendo nómina' : 'Ver nómina'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditTeam(t)}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                            title="Editar equipo"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+
+                          {confirmDeleteTeamId === t.id ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
+                              <span>¿Eliminar?</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleDeleteTeam(t)}
+                                className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
+                              >
+                                Sí
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTeamId(null)}
+                                className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTeamId(t.id)}
+                              disabled={busy}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
+                              title="Eliminar equipo"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Eliminar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Registered Athletes & Team Association */}
+            <div className="border-t border-slate-800 pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-black text-white">
+                    Deportistas Inscritos ({filteredPlayers.length}
+                    {filteredPlayers.length !== players.length ? ` de ${players.length}` : ''})
+                  </h3>
+                  {selectedTeamFilterId !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTeamFilterId('ALL')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      Mostrar todos
+                    </button>
+                  )}
+                </div>
+
+                {players.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedTeamFilterId}
+                      onChange={(e) => setSelectedTeamFilterId(e.target.value)}
+                      className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                      aria-label="Filtrar deportistas por equipo"
+                    >
+                      <option value="ALL">Todos los equipos ({players.length})</option>
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre} ({t.categoriaId}) — {playerCountByTeamId.get(t.id) || 0}
+                        </option>
+                      ))}
+                      {unassignedPlayersCount > 0 && (
+                        <option value="UNASSIGNED">
+                          Sin equipo válido ({unassignedPlayersCount})
+                        </option>
+                      )}
+                    </select>
+
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={playerSearchQuery}
+                        onChange={(e) => setPlayerSearchQuery(e.target.value)}
+                        placeholder="Buscar nombre, doc o #..."
+                        className="w-44 sm:w-52 rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {players.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Aún no hay jugadores registrados en el backend del piloto.
+                </p>
+              ) : filteredPlayers.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400 space-y-2">
+                  <p>Ningún deportista coincide con el filtro actual.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTeamFilterId('ALL');
+                      setPlayerSearchQuery('');
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-bold text-sky-300 cursor-pointer"
+                  >
+                    Limpiar filtros
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[28rem] overflow-auto pr-1">
+                  {filteredPlayers.map((p) => {
+                    const ok = p.estadoDeportivo === 'HABILITADO';
+                    const assignedTeam = teamById.get(p.clubId);
+                    const categoryMismatch = Boolean(
+                      assignedTeam &&
+                        assignedTeam.categoriaId.toLowerCase() !== p.categoriaId.toLowerCase()
+                    );
+                    const compatibleTeams = teams.filter(
+                      (t) => t.categoriaId.toLowerCase() === p.categoriaId.toLowerCase()
+                    );
+
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-black text-white">
+                                {p.nombres} {p.apellidos}
+                              </span>
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-200">
+                                #{p.dorsal}
+                                {p.posicion &&
+                                p.posicion !== 'Sin definir' &&
+                                p.posicion !== 'Jugador'
+                                  ? ` · ${p.posicion}`
+                                  : ''}
+                              </span>
+                              {assignedTeam ? (
+                                <span className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-black text-sky-300">
+                                  Equipo: {assignedTeam.nombre} ({assignedTeam.categoriaId})
+                                </span>
+                              ) : (
+                                <span className="rounded border border-amber-500/40 bg-amber-950/35 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                                  Sin equipo vinculado ({p.clubNombre || p.clubId})
+                                </span>
+                              )}
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-black ${
+                                  ok
+                                    ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                    : 'border border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                }`}
+                              >
+                                {p.estadoDeportivo}
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] text-slate-400">
+                              {p.tipoDocumento} {p.numeroDocumento} · Categoría: {p.categoriaId} ({p.edad} años) · EPS: {p.epsEntidad} ({p.epsEstado}) ·{' '}
+                              {p.acudienteTelefono
+                                ? `Tel. acudiente: ${p.acudienteTelefono}`
+                                : 'Sin teléfono de acudiente'}{' '}
+                              · {p.motivoEstado}
+                            </p>
+
+                            {categoryMismatch && assignedTeam && (
+                              <p className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/40 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                                <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                                Categoría del deportista ({p.categoriaId}) ≠ equipo ({assignedTeam.categoriaId}) — reasigna a un equipo {p.categoriaId}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="text-[11px] font-bold text-slate-400">
+                              Equipo asignado:
+                            </label>
+                            <select
+                              value={assignedTeam ? p.clubId : ''}
+                              disabled={busy || compatibleTeams.length === 0}
+                              onChange={(e) =>
+                                void handleQuickAssignPlayerTeam(p, e.target.value)
+                              }
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                            >
+                              {!assignedTeam && (
+                                <option value="" disabled>
+                                  Sin equipo válido — seleccionar...
+                                </option>
+                              )}
+                              {categoryMismatch && assignedTeam && (
+                                <option value={assignedTeam.id} disabled>
+                                  ⚠️ {assignedTeam.nombre} ({assignedTeam.categoriaId}) — categoría inválida
+                                </option>
+                              )}
+                              {compatibleTeams.length === 0 ? (
+                                <option value="" disabled>
+                                  Sin equipos en {p.categoriaId} — créalo primero
+                                </option>
+                              ) : (
+                                compatibleTeams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.nombre} ({t.categoriaId})
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditPlayer(p)}
+                              disabled={busy}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                              title="Editar datos y equipo del deportista"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                handleTogglePlayerStatus(p.id, ok ? 'SANCIONADO' : 'HABILITADO')
+                              }
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-black cursor-pointer ${
+                                ok
+                                  ? 'bg-rose-600/25 border border-rose-500/40 text-rose-200'
+                                  : 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-200'
+                              }`}
+                            >
+                              {ok ? 'Sancionar' : 'Habilitar'}
+                            </button>
+
+                            {confirmDeletePlayerId === p.id ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
+                                <span>¿Eliminar?</span>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleDeletePlayer(p)}
+                                  className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
+                                >
+                                  Sí
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeletePlayerId(null)}
+                                  className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePlayerId(p.id)}
+                                disabled={busy}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
+                                title="Eliminar deportista"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Eliminar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. PARTIDOS */}
+      {subTab === 'partidos' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <form
+            onSubmit={handleCreateMatch}
+            className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
+          >
+            <h3 className="text-sm font-black text-white">Programar Partido Piloto</h3>
+            <select
+              value={matchCategoria}
+              onChange={(e) => setMatchCategoria(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            >
+              {availableCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  Categoría: {cat}
+                </option>
+              ))}
+            </select>
+            {teamsInMatchCategory.length < 2 && (
+              <p className="text-[11px] font-semibold text-amber-300">
+                Crea al menos 2 equipos en {matchCategoria} para programar un partido.
+              </p>
+            )}
+            <select
+              value={matchLocalId}
+              onChange={(e) => setMatchLocalId(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Selecciona Equipo Local ({matchCategoria})</option>
+              {teamsInMatchCategory.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Local: {t.nombre}
+                </option>
+              ))}
+            </select>
+            <select
+              value={matchVisitorId}
+              onChange={(e) => setMatchVisitorId(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Selecciona Equipo Visitante ({matchCategoria})</option>
+              {teamsInMatchCategory.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Visitante: {t.nombre}
+                </option>
+              ))}
+            </select>
+            <select
+              value={matchVenueId}
+              onChange={(e) => setMatchVenueId(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Selecciona Cancha GPS</option>
+              {venues.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.nombre}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={matchFecha}
+              onChange={(e) => setMatchFecha(e.target.value)}
+              placeholder="Jornada"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="datetime-local"
+              value={matchScheduled}
+              onChange={(e) => setMatchScheduled(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="text"
+              value={matchReferee}
+              onChange={(e) => setMatchReferee(e.target.value)}
+              placeholder="Árbitro asignado"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Programar Partido
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-2.5">
+            <h3 className="text-sm font-black text-white">Partidos en el Sistema ({matches.length})</h3>
+            {matches.map((m) => (
+              <div
+                key={m.id}
+                className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs flex flex-wrap items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="font-black text-white">
+                    {m.localTeamNombre} ({m.golesLocal}) vs ({m.golesVisitante}) {m.visitorTeamNombre}
+                  </p>
+                  <p className="text-slate-400">
+                    {m.categoriaId} · {m.fechaTorneo} · {m.venueNombre} · Árbitro: {m.arbitroNombre}
+                  </p>
+                </div>
+                <span className="rounded-lg bg-slate-800 px-2.5 py-1 font-mono font-bold text-[#EFC526]">
+                  {m.estado}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. ACTAS */}
+      {subTab === 'actas' && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+          <h3 className="text-sm font-black text-white">Actas Firmadas y Veeduría Arbitral ({actas.length})</h3>
+          {actas.length === 0 ? (
+            <p className="text-xs text-slate-400">Aún no hay actas cerradas en el backend.</p>
+          ) : (
+            <div className="space-y-3">
+              {actas.map((a) => (
+                <div key={a.matchId} className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-white">
+                      {a.localTeamNombre} {a.golesLocal} - {a.golesVisitante} {a.visitorTeamNombre}
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-400">{a.acta.hashActa}</span>
+                  </div>
+                  <p className="text-slate-400">
+                    {a.venueNombre} · Árbitro: {a.arbitroNombre} · Puntualidad {a.acta.arbitroPuntualidad}/5 · Imparcialidad {a.acta.arbitroImparcialidad}/5 · Trato {a.acta.arbitroTratoPedagogico}/5
+                  </p>
+                  <p className="text-slate-300 italic">"{a.acta.observacionesArbitro}"</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 5. EXPORTACIÓN Y PURGA CLÁUSULA 11 */}
+      {subTab === 'cierre' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+            <h3 className="text-sm font-black text-white">Interoperabilidad y Exportación (Informe Final)</h3>
+            <p className="text-xs text-slate-300">
+              Descarga las tablas de posiciones, goleadores, trazabilidad arbitral y actas en formatos abiertos compatibles con las hojas de cálculo del IMER y Datos Abiertos.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                Descargar CSV
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-4 py-2.5 text-xs font-black text-sky-200 cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                Descargar JSON
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/25 p-5 space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-black text-rose-300">
+              <ShieldAlert className="h-4 w-4" />
+              Cierre del Piloto — Purga de Datos Personales (Cláusula 11ª)
+            </h3>
+            <p className="text-xs text-rose-100/80">
+              Al finalizar el piloto, elimina los datos personales de participantes, actas y tableros almacenados en Firestore conforme a la Cláusula Undécima del Acuerdo. Esta acción es irreversible.
+            </p>
+            <input
+              type="text"
+              value={purgeConfirmText}
+              onChange={(e) => setPurgeConfirmText(e.target.value)}
+              placeholder='Escribe "PURGAR" para habilitar'
+              className="w-full rounded-xl border border-rose-500/40 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+            />
+            <button
+              type="button"
+              disabled={busy || purgeConfirmText.trim().toUpperCase() !== 'PURGAR'}
+              onClick={handlePurge}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+            >
+              <Trash2 className="h-4 w-4" />
+              Purgar Datos Personales del Piloto
+            </button>
+          </div>
+        </div>
+      )}
+
+      <VenueMapPickerModal
+        isOpen={mapPickerOpen}
+        initialLat={
+          venueLat.trim() !== '' && Number.isFinite(parseFloat(venueLat))
+            ? parseFloat(venueLat)
+            : undefined
+        }
+        initialLng={
+          venueLng.trim() !== '' && Number.isFinite(parseFloat(venueLng))
+            ? parseFloat(venueLng)
+            : undefined
+        }
+        initialName={venueName}
+        initialAddress={venueAddress}
+        onClose={() => setMapPickerOpen(false)}
+        onConfirm={handleVenueMapConfirm}
+      />
+
+      {editingPlayer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
+          <div className="my-6 w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+            <div className="imer-solid-dark flex items-center justify-between bg-[#16325C] px-5 py-4 text-white">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-[#EFC526]" />
+                <h3 className="text-sm font-black text-white">
+                  Editar Deportista y Asociación de Equipo
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPlayer(null)}
+                className="rounded-lg bg-black/25 p-1 text-white cursor-pointer"
+                aria-label="Cerrar modal de edición"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSavePlayerEdit}
+              className="p-5 space-y-4 text-xs max-h-[85vh] overflow-y-auto"
+            >
+              {editPlayerError && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs font-bold text-rose-200 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                  <span>{editPlayerError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Nombres *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPlayerNombres}
+                    onChange={(e) => setEditPlayerNombres(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Apellidos
+                  </label>
+                  <input
+                    type="text"
+                    value={editPlayerApellidos}
+                    onChange={(e) => setEditPlayerApellidos(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Tipo Documento
+                  </label>
+                  <select
+                    value={editPlayerTipoDoc}
+                    onChange={(e) => setEditPlayerTipoDoc(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    {['TI', 'RC', 'CC', 'PPT', 'CE'].map((docType) => (
+                      <option key={docType} value={docType}>
+                        {docType}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Número Documento *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPlayerNumDoc}
+                    onChange={(e) => setEditPlayerNumDoc(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Fecha Nacimiento (AAAA-MM-DD)
+                  </label>
+                  <input
+                    type="date"
+                    value={editPlayerFechaNac}
+                    onChange={(e) => setEditPlayerFechaNac(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                      Equipo / Club Asociado ({effectiveEditCategoria}) *
+                    </label>
+                    <select
+                      value={isEditCategoryValid ? editPlayerClubId : ''}
+                      onChange={(e) => setEditPlayerClubId(e.target.value)}
+                      disabled={compatibleEditTeams.length === 0}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                    >
+                      {!isEditCategoryValid && (
+                        <option value="" disabled>
+                          {compatibleEditTeams.length === 0
+                            ? `Sin equipos en ${effectiveEditCategoria}`
+                            : `Selecciona un equipo de ${effectiveEditCategoria}...`}
+                        </option>
+                      )}
+                      {compatibleEditTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre} ({t.categoriaId}) — {t.barrio}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                      Categoría IMER (automática por edad)
+                    </label>
+                    <div
+                      className={`w-full rounded-xl border px-3 py-2 text-xs font-black ${
+                        isEditBirthOutOfRange
+                          ? 'border-rose-500/50 bg-rose-950/40 text-rose-200'
+                          : 'border-slate-700 bg-slate-900 text-sky-300'
+                      }`}
+                    >
+                      {isEditBirthOutOfRange
+                        ? `FUERA DE RANGO (${derivedFromBirthDate?.age ?? '?'} años · 5-18 años)`
+                        : `${effectiveEditCategoria}${
+                            derivedFromBirthDate ? ` (${derivedFromBirthDate.age} años)` : ''
+                          }`}
+                    </div>
+                  </div>
+                </div>
+
+                {isEditBirthOutOfRange ? (
+                  <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-semibold text-rose-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                    <span>
+                      La fecha de nacimiento está fuera del rango permitido en el Torneo IMER (5 a 18 años).
+                    </span>
+                  </div>
+                ) : !isEditCategoryValid ? (
+                  <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-semibold text-rose-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                    <span>
+                      {compatibleEditTeams.length === 0 ? (
+                        <>
+                          No existe ningún equipo registrado en categoría{' '}
+                          <strong>{effectiveEditCategoria}</strong>. Crea uno en la pestaña Equipos antes de guardar.
+                        </>
+                      ) : selectedEditTeam ? (
+                        <>
+                          Regla de categoría IMER: el deportista pertenece a categoría{' '}
+                          <strong>{effectiveEditCategoria}</strong> y no puede asociarse al equipo{' '}
+                          <strong>
+                            {selectedEditTeam.nombre} ({selectedEditTeam.categoriaId})
+                          </strong>
+                          . Selecciona un equipo de <strong>{effectiveEditCategoria}</strong>.
+                        </>
+                      ) : (
+                        <>
+                          Debes seleccionar un equipo habilitado en categoría{' '}
+                          <strong>{effectiveEditCategoria}</strong>.
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Dorsal (1-99) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    step={1}
+                    required
+                    placeholder="Ej. 7"
+                    value={editPlayerDorsal}
+                    onChange={(e) => setEditPlayerDorsal(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Posición
+                  </label>
+                  <select
+                    value={editPlayerPosicion}
+                    onChange={(e) => setEditPlayerPosicion(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">Sin definir (opcional)</option>
+                    {PLAYER_POSITIONS.map((pos) => (
+                      <option key={pos} value={pos}>
+                        {pos}
+                      </option>
+                    ))}
+                    {isCustomLegacyPos && (
+                      <option value={editPlayerPosicion}>{editPlayerPosicion}</option>
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    EPS Entidad
+                  </label>
+                  <input
+                    type="text"
+                    value={editPlayerEpsEntidad}
+                    onChange={(e) => setEditPlayerEpsEntidad(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Estado EPS
+                  </label>
+                  <select
+                    value={editPlayerEpsEstado}
+                    onChange={(e) => setEditPlayerEpsEstado(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="ACTIVO">ACTIVO</option>
+                    <option value="SUSPENDIDO">SUSPENDIDO</option>
+                    <option value="NO_REGISTRA">NO_REGISTRA</option>
+                  </select>
+                </div>
+              </div>
+
+              {selectedEditTeam && editOccupiedDorsals.length > 0 && (
+                <p className="text-[11px] text-slate-400">
+                  Dorsales ya asignados en {selectedEditTeam.nombre} ({selectedEditTeam.categoriaId}):{' '}
+                  <span className="font-mono font-bold text-slate-200">
+                    {editOccupiedDorsals.map((n) => `#${n}`).join(', ')}
+                  </span>
+                </p>
+              )}
+
+              {editDorsalConflict && (
+                <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                  <span>
+                    El dorsal #{parsedEditDorsal} ya está ocupado por {editDorsalConflict.nombres}{' '}
+                    {editDorsalConflict.apellidos} en este equipo. Elige otro dorsal.
+                  </span>
+                </div>
+              )}
+
+              {!isEditDorsalValid && (
+                <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                  <span>El dorsal es obligatorio y debe ser un número entero entre 1 y 99.</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Nombre Acudiente / Titular
+                  </label>
+                  <input
+                    type="text"
+                    value={editPlayerAcudienteNombre}
+                    onChange={(e) => setEditPlayerAcudienteNombre(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Teléfono / WhatsApp Acudiente *
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    placeholder="Ej. 3001234567 o 573001234567"
+                    value={editPlayerAcudienteTelefono}
+                    onChange={(e) => setEditPlayerAcudienteTelefono(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              {!isEditPhoneValid && (
+                <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                  <span>
+                    Ingresa un teléfono / WhatsApp válido del acudiente (10 a 15 dígitos).
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Estado Deportivo
+                  </label>
+                  <select
+                    value={editPlayerEstado}
+                    onChange={(e) =>
+                      setEditPlayerEstado(
+                        e.target.value as 'HABILITADO' | 'SANCIONADO' | 'INHABILITADO'
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="HABILITADO">HABILITADO</option>
+                    <option value="SANCIONADO">SANCIONADO</option>
+                    <option value="INHABILITADO">INHABILITADO</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Motivo del Estado
+                  </label>
+                  <input
+                    type="text"
+                    value={editPlayerMotivo}
+                    onChange={(e) => setEditPlayerMotivo(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingPlayer(null)}
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    busy ||
+                    Boolean(editDorsalConflict) ||
+                    !isEditCategoryValid ||
+                    !isEditDorsalValid ||
+                    !isEditPhoneValid ||
+                    isEditBirthOutOfRange
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-4 py-2 text-xs font-black text-white cursor-pointer"
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  Guardar Cambios
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

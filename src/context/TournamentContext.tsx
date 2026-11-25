@@ -4,100 +4,129 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
+import { env, IMER_CATEGORIES } from '../config/env';
 import {
-  ActaVeeduria,
-  AIValidationResult,
-  ComputedScorer,
-  ComputedStanding,
+  AuthSession,
+  BackendActaVeeduria,
+  BackendMatch,
+  BackendPlayer,
+  BackendPublicBoard,
+  BackendRosterPlayer,
+  BackendTeam,
+  BackendVenue,
   DemoTabId,
   EventType,
-  LiveMatch,
-  MatchEvent,
+  OfflineQueuedEvent,
   PlayerCarnet,
   TeamSide,
-  WhatsAppMessagePreview,
+  ThemeMode,
+  UserRole,
+  WhatsAppChannelModalState,
 } from '../types/rionegroPlay';
-import {
-  BASE_STANDINGS,
-  EXTERNAL_SCORERS,
-  INITIAL_CARNETS,
-  INITIAL_LIVE_MATCH,
-} from '../data/seedData';
+import { apiClient, getStoredAuth } from '../services/apiClient';
+import { subscribePublicBoard } from '../services/firestoreClient';
+import { sha256Hex } from '../utils/cryptoHash';
 
-const STORAGE_KEY_PUBLIC = 'rionegro_play_public_match_v1';
-const STORAGE_KEY_REFEREE = 'rionegro_play_referee_match_v1';
-const STORAGE_KEY_OFFLINE_QUEUE = 'rionegro_play_offline_queue_v1';
-const STORAGE_KEY_IS_OFFLINE = 'rionegro_play_is_offline_v1';
-const STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v1';
-const BROADCAST_CHANNEL_NAME = 'rionegro_play_realtime_bus_v1';
+const STORAGE_KEY_OFFLINE_QUEUE = 'rionegro_play_offline_queue_v2';
+const STORAGE_KEY_THEME = 'rionegro_play_theme_v1';
+const STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v3';
+const LEGACY_STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v2';
+const STORAGE_KEY_CATEGORY = 'rionegro_play_selected_cat_v1';
+
+function buildEmptyBoard(categoriaId: string = env.defaultCategoria): BackendPublicBoard {
+  return {
+    torneoId: env.torneoId,
+    categoriaId,
+    ultimaActualizacionISO: new Date().toISOString(),
+    partidosEnVivo: [],
+    programacion: [],
+    tablaPosiciones: [],
+    rankingFairPlay: [],
+    tablaGoleadores: [],
+    sancionesVigentes: [],
+  };
+}
 
 export interface FlashNotification {
   id: string;
-  tipo: EventType | 'SYNC_BATCH';
+  tipo: string;
   titulo: string;
   subtitulo: string;
-  equipo: string;
   timestamp: number;
 }
 
 interface TournamentContextValue {
   activeTab: DemoTabId;
   setActiveTab: (tab: DemoTabId) => void;
-  refereeMatch: LiveMatch;
-  publicMatch: LiveMatch;
-  isOfflineMode: boolean;
-  toggleOfflineMode: () => void;
-  offlineQueue: MatchEvent[];
-  clockRunning: boolean;
-  setClockRunning: React.Dispatch<React.SetStateAction<boolean>>;
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
+  authSession: AuthSession | null;
+  loginModalRole: UserRole | null;
+  openLoginModal: (role?: UserRole) => void;
+  closeLoginModal: () => void;
+  loginWithPin: (pin: string, role: UserRole, displayName?: string) => Promise<void>;
+  logout: () => void;
+  backendConnected: boolean;
+  firestoreLive: boolean;
+  browserOnline: boolean;
+  simulatedOffline: boolean;
+  isOffline: boolean;
+  toggleSimulatedOffline: () => void;
+  syncStatus: 'IDLE' | 'SYNCING' | 'ERROR';
   lastSyncLatencyMs: number;
-  syncCount: number;
   lastFlash: FlashNotification | null;
-  tablaPosiciones: ComputedStanding[];
-  rankingFairPlay: ComputedStanding[];
-  tablaGoleadores: ComputedScorer[];
-  firestoreAggregateDoc: Record<string, unknown>;
+  selectedCategoria: string;
+  setSelectedCategoria: (cat: string) => void;
+  availableCategories: string[];
+  publicBoard: BackendPublicBoard;
+  matches: BackendMatch[];
+  selectedMatchId: string;
+  setSelectedMatchId: (id: string) => void;
+  activeMatch: BackendMatch | null;
+  venues: BackendVenue[];
+  teams: BackendTeam[];
+  players: BackendPlayer[];
+  rosterPlayers: BackendRosterPlayer[];
   carnets: PlayerCarnet[];
   selectedCarnetId: string;
   setSelectedCarnetId: (id: string) => void;
+  addLocalCarnet: (carnet: PlayerCarnet) => void;
+  offlineQueue: OfflineQueuedEvent[];
+  clockRunning: boolean;
+  setClockRunning: React.Dispatch<React.SetStateAction<boolean>>;
+  clockTime: { minuto: number; segundo: number };
   registerMatchEvent: (params: {
     lado: TeamSide;
     tipo: EventType;
     jugadorId: string;
+    jugadorNombre: string;
     detalle?: string;
-  }) => void;
-  closeAndSignActa: (actaData: Omit<ActaVeeduria, 'firmada' | 'fechaCierreISO' | 'hashActaPostgres'>) => void;
-  approveInscriptionAndCreateCarnet: (aiResult: AIValidationResult) => PlayerCarnet;
-  activeWhatsAppModal: WhatsAppMessagePreview | null;
-  setActiveWhatsAppModal: (msg: WhatsAppMessagePreview | null) => void;
-  triggerWhatsAppPreview: (msg: WhatsAppMessagePreview) => void;
-  geminiApiKey: string;
-  setGeminiApiKey: (key: string) => void;
-  digzuWebhookUrl: string;
-  setDigzuWebhookUrl: (url: string) => void;
-  resetDemoTo1v1: () => void;
+  }) => Promise<void>;
+  syncOfflineQueueNow: () => Promise<void>;
+  closeAndSignActa: (payload: {
+    comportamientoBarraLocal: number;
+    comportamientoBarraVisitante: number;
+    comportamientoCTLocal: number;
+    comportamientoCTVisitante: number;
+    arbitroPuntualidad: number;
+    arbitroImparcialidad: number;
+    arbitroTratoPedagogico: number;
+    comentarioDelegados: string;
+    observacionesArbitro: string;
+    firmaDataUrl: string;
+    firmanteArbitro: string;
+    firmanteDelegadoLocal: string;
+    firmanteDelegadoVisitante: string;
+  }) => Promise<BackendActaVeeduria | null>;
+  refreshPilotData: () => Promise<void>;
+  whatsAppModal: WhatsAppChannelModalState | null;
+  openWhatsAppModal: (state: WhatsAppChannelModalState) => void;
+  closeWhatsAppModal: () => void;
 }
 
 const TournamentContext = createContext<TournamentContextValue | null>(null);
-
-function generateSimulatedSha256(seed: string): string {
-  let h1 = 0xdeadbeef ^ seed.length;
-  let h2 = 0x41c6ce57 ^ seed.length;
-  for (let i = 0, ch; i < seed.length; i++) {
-    ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
-  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
-  const hex3 = ((h1 ^ h2) >>> 0).toString(16).padStart(8, '0');
-  return `SHA256:${hex1}${hex2}...${hex3.slice(0, 4)}`;
-}
 
 export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<DemoTabId>(() => {
@@ -106,35 +135,99 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const tabParam = params.get('tab') as DemoTabId | null;
       if (
         tabParam &&
-        ['split-screen', 'inscripcion-ia', 'carnet-qr', 'consola-arbitro', 'tablero-publico'].includes(
-          tabParam
-        )
+        ['tablero-publico', 'inscripcion-ia', 'carnet-qr', 'consola-arbitro', 'admin'].includes(tabParam)
       ) {
         return tabParam;
       }
     }
-    return 'split-screen';
+    return 'tablero-publico';
   });
 
-  const [publicMatch, setPublicMatch] = useState<LiveMatch>(() => {
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_PUBLIC);
-      return saved ? JSON.parse(saved) : INITIAL_LIVE_MATCH;
+      const saved = localStorage.getItem(STORAGE_KEY_THEME);
+      if (saved === 'estadio-dark' || saved === 'imer-institucional') {
+        return saved;
+      }
+      return 'imer-institucional';
     } catch {
-      return INITIAL_LIVE_MATCH;
+      return 'imer-institucional';
     }
   });
 
-  const [refereeMatch, setRefereeMatch] = useState<LiveMatch>(() => {
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_REFEREE);
-      return saved ? JSON.parse(saved) : INITIAL_LIVE_MATCH;
+      localStorage.setItem(STORAGE_KEY_THEME, mode);
     } catch {
-      return INITIAL_LIVE_MATCH;
+      // ignore
     }
+  }, []);
+
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => getStoredAuth());
+  const [loginModalRole, setLoginModalRole] = useState<UserRole | null>(null);
+
+  const [browserOnline, setBrowserOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [simulatedOffline, setSimulatedOffline] = useState<boolean>(false);
+  const isOffline = !browserOnline || simulatedOffline;
+
+  const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  const [firestoreLive, setFirestoreLive] = useState<boolean>(false);
+  const [syncStatus, setSyncStatus] = useState<'IDLE' | 'SYNCING' | 'ERROR'>('IDLE');
+  const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState<number>(0);
+  const [lastFlash, setLastFlash] = useState<FlashNotification | null>(null);
+
+  const [selectedCategoria, setSelectedCategoriaState] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const paramCat = new URLSearchParams(window.location.search).get('cat');
+      if (paramCat && paramCat.trim()) {
+        return paramCat.trim();
+      }
+    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CATEGORY);
+      if (saved && saved.trim()) return saved.trim();
+    } catch {
+      // ignore
+    }
+    return env.defaultCategoria;
   });
 
-  const [offlineQueue, setOfflineQueue] = useState<MatchEvent[]>(() => {
+  const setSelectedCategoria = useCallback((cat: string) => {
+    const clean = cat.trim() || env.defaultCategoria;
+    setSelectedCategoriaState(clean);
+    try {
+      localStorage.setItem(STORAGE_KEY_CATEGORY, clean);
+    } catch {
+      // ignore
+    }
+    setPublicBoard(buildEmptyBoard(clean));
+  }, []);
+
+  const [publicBoard, setPublicBoard] = useState<BackendPublicBoard>(() =>
+    buildEmptyBoard(selectedCategoria)
+  );
+  const [matches, setMatches] = useState<BackendMatch[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>('');
+  const [venues, setVenues] = useState<BackendVenue[]>([]);
+  const [teams, setTeams] = useState<BackendTeam[]>([]);
+  const [players, setPlayers] = useState<BackendPlayer[]>([]);
+  const [rosterPlayers, setRosterPlayers] = useState<BackendRosterPlayer[]>([]);
+
+  const [carnets, setCarnets] = useState<PlayerCarnet[]>(() => {
+    try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY_CARNETS);
+      const saved = localStorage.getItem(STORAGE_KEY_CARNETS);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [selectedCarnetId, setSelectedCarnetId] = useState<string>(() => carnets[0]?.id || '');
+
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedEvent[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_OFFLINE_QUEUE);
       return saved ? JSON.parse(saved) : [];
@@ -143,983 +236,529 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  const [carnets, setCarnets] = useState<PlayerCarnet[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_CARNETS);
-      return saved ? JSON.parse(saved) : INITIAL_CARNETS;
-    } catch {
-      return INITIAL_CARNETS;
-    }
+  const [clockRunning, setClockRunning] = useState<boolean>(false);
+  const [clockTime, setClockTime] = useState<{ minuto: number; segundo: number }>({
+    minuto: 0,
+    segundo: 0,
   });
+  const [whatsAppModal, setWhatsAppModal] = useState<WhatsAppChannelModalState | null>(null);
 
-  const [selectedCarnetId, setSelectedCarnetId] = useState<string>('carnet_matias');
-  const [isOfflineMode, setIsOfflineMode] = useState<boolean>(() => {
+  useEffect(() => {
     try {
-      const savedOffline = localStorage.getItem(STORAGE_KEY_IS_OFFLINE);
-      if (savedOffline === 'true') return true;
-      const savedQueue = localStorage.getItem(STORAGE_KEY_OFFLINE_QUEUE);
-      const parsedQueue = savedQueue ? JSON.parse(savedQueue) : [];
-      return Array.isArray(parsedQueue) && parsedQueue.length > 0;
+      localStorage.removeItem(LEGACY_STORAGE_KEY_CARNETS);
     } catch {
-      return false;
+      // ignore
     }
-  });
-  const [clockRunning, setClockRunning] = useState<boolean>(true);
-  const [clockTime, setClockTime] = useState<{ minuto: number; segundo: number }>(() => ({
-    minuto: INITIAL_LIVE_MATCH.minutoActual,
-    segundo: INITIAL_LIVE_MATCH.segundoActual,
-  }));
-  const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState<number>(11);
-  const [syncCount, setSyncCount] = useState<number>(1);
-  const [lastFlash, setLastFlash] = useState<FlashNotification | null>(null);
-  const [activeWhatsAppModal, setActiveWhatsAppModal] = useState<WhatsAppMessagePreview | null>(null);
+  }, []);
 
-  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
-    return (
-      localStorage.getItem('rionegro_play_gemini_key') ||
-      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GEMINI_API_KEY ||
-      ''
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_OFFLINE_QUEUE, JSON.stringify(offlineQueue));
+    } catch {
+      // ignore
+    }
+  }, [offlineQueue]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CARNETS, JSON.stringify(carnets));
+    } catch {
+      // ignore
+    }
+  }, [carnets]);
+
+  const refreshPilotData = useCallback(async () => {
+    if (!navigator.onLine) return;
+    try {
+      const t0 = performance.now();
+      const [apiMatches, boardRes, publicTeamsRes] = await Promise.allSettled([
+        apiClient.listMatches(),
+        apiClient.getPublicBoard(selectedCategoria),
+        apiClient.listPublicTeams(),
+      ]);
+
+      if (apiMatches.status === 'fulfilled') {
+        setBackendConnected(true);
+        setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));
+        setMatches(apiMatches.value);
+        setSelectedMatchId((prev) =>
+          apiMatches.value.length === 0
+            ? ''
+            : apiMatches.value.some((m) => m.id === prev)
+            ? prev
+            : apiMatches.value[0].id
+        );
+      }
+
+      if (boardRes.status === 'fulfilled') {
+        setBackendConnected(true);
+        setPublicBoard(boardRes.value);
+      }
+
+      if (publicTeamsRes.status === 'fulfilled') {
+        setBackendConnected(true);
+        setTeams(publicTeamsRes.value);
+      }
+
+      const currentAuth = getStoredAuth();
+      if (currentAuth) {
+        const rosterRes = await apiClient.listRefereePlayers().catch(() => null);
+        if (rosterRes !== null) {
+          setRosterPlayers(rosterRes);
+        }
+      } else {
+        setRosterPlayers([]);
+      }
+
+      if (currentAuth?.role === 'ADMIN_IMER') {
+        const [vRes, tRes, pRes] = await Promise.allSettled([
+          apiClient.listVenues(),
+          apiClient.listTeams(),
+          apiClient.listPlayers(),
+        ]);
+        if (vRes.status === 'fulfilled') setVenues(vRes.value);
+        if (tRes.status === 'fulfilled') setTeams(tRes.value);
+        if (pRes.status === 'fulfilled') {
+          const loadedTeams = tRes.status === 'fulfilled' ? tRes.value : [];
+          const teamById = new Map(loadedTeams.map((t) => [t.id, t]));
+          setPlayers(pRes.value);
+          const mapped: PlayerCarnet[] = pRes.value.map((p) => ({
+            id: p.id,
+            numeroDocumento: p.numeroDocumento,
+            tipoDocumento: p.tipoDocumento,
+            nombres: p.nombres,
+            apellidos: p.apellidos,
+            fechaNacimiento: p.fechaNacimiento,
+            edad: p.edad,
+            categoria: p.categoriaId,
+            club: p.clubNombre,
+            barrio: teamById.get(p.clubId)?.barrio || 'Rionegro',
+            dorsal: p.dorsal,
+            posicion: p.posicion,
+            eps: p.epsEntidad,
+            estadoEps: p.epsEstado === 'ACTIVO' ? 'ACTIVO' : 'SUSPENDIDO',
+            factorRh: '',
+            estadoDeportivo: p.estadoDeportivo === 'HABILITADO' ? 'HABILITADO' : 'SANCIONADO',
+            motivoEstado: p.motivoEstado,
+            hashCriptograficoQR: p.carnetHash,
+            fechaExpedicion: p.fechaExpedicionISO,
+            vigencia: 'Piloto 2026',
+            fotoUrl: '',
+            acudiente: p.acudienteNombre,
+            telefonoAcudiente: p.acudienteTelefono,
+            golesTorneo: p.golesTorneo,
+            tarjetasAmarillas: p.tarjetasAmarillas,
+            tarjetasRojas: p.tarjetasRojas,
+          }));
+          setCarnets(mapped);
+          setSelectedCarnetId((prev) =>
+            mapped.length === 0 ? '' : mapped.some((c) => c.id === prev) ? prev : mapped[0].id
+          );
+        }
+      }
+    } catch {
+      // Keep current state gracefully if offline
+    }
+  }, [selectedCategoria]);
+
+  useEffect(() => {
+    void refreshPilotData();
+  }, [refreshPilotData, authSession]);
+
+  // Firestore real-time subscription (<500ms) on public_boards
+  useEffect(() => {
+    const unsubscribe = subscribePublicBoard(
+      env.torneoId,
+      selectedCategoria,
+      (board, latencyMs) => {
+        setFirestoreLive(true);
+        setLastSyncLatencyMs(latencyMs);
+        setPublicBoard(board);
+      },
+      () => {
+        setFirestoreLive(false);
+      }
     );
-  });
-  const [digzuWebhookUrl, setDigzuWebhookUrl] = useState<string>(() => {
-    return localStorage.getItem('rionegro_play_digzu_webhook') || '';
-  });
+    return unsubscribe;
+  }, [selectedCategoria]);
 
-  const prevRankMapRef = useRef<Record<string, number>>({});
-  const prevScorerRankMapRef = useRef<Record<string, number>>({});
-  const channelRef = useRef<BroadcastChannel | null>(null);
-
-  // Set up SSE Relay (Incognito + Mobile LAN + Multi-Browser) + BroadcastChannel
+  // Real browser connectivity listeners
   useEffect(() => {
-    const applyIncomingMessage = (data: {
-      type?: string;
-      match?: LiveMatch;
-      flash?: FlashNotification | null;
-      carnets?: PlayerCarnet[];
-      sentAtPerf?: number;
-    }) => {
-      if (!data || !data.type) return;
-      const latency = Math.max(
-        5,
-        Math.min(38, Math.round(performance.now() - (data.sentAtPerf || performance.now())))
-      );
-      setLastSyncLatencyMs(latency);
-      setSyncCount((c) => c + 1);
-
-      if (data.type === 'PUBLIC_MATCH_UPDATE' && data.match) {
-        setPublicMatch(data.match);
-        try {
-          localStorage.setItem(STORAGE_KEY_PUBLIC, JSON.stringify(data.match));
-        } catch {
-          // ignore
-        }
-        if (!isOfflineMode) {
-          setRefereeMatch(data.match);
-          try {
-            localStorage.setItem(STORAGE_KEY_REFEREE, JSON.stringify(data.match));
-          } catch {
-            // ignore
-          }
-        }
-        if (data.flash) {
-          setLastFlash(data.flash);
-        }
-      } else if (data.type === 'CARNETS_UPDATE' && data.carnets) {
-        setCarnets(data.carnets);
-      } else if (data.type === 'RESET_DEMO') {
-        setPublicMatch(INITIAL_LIVE_MATCH);
-        setRefereeMatch(INITIAL_LIVE_MATCH);
-        setOfflineQueue([]);
-        setIsOfflineMode(false);
-        setLastFlash(null);
-      }
-    };
-
-    // 1. Storage listener: ONLY sync PUBLIC match and CARNETS across tabs (NEVER sync Referee private offline queue)
-    const handleStorageChange = (e: StorageEvent) => {
-      try {
-        if (e.key === STORAGE_KEY_PUBLIC && e.newValue) {
-          const nextPub = JSON.parse(e.newValue);
-          setPublicMatch(nextPub);
-          if (!isOfflineMode) {
-            setRefereeMatch(nextPub);
-          }
-        } else if (e.key === STORAGE_KEY_CARNETS && e.newValue) {
-          setCarnets(JSON.parse(e.newValue));
-        }
-      } catch {
-        // ignore parse errors
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-
-    // 2. Server-Sent Events (SSE) stream from Vite dev server -> works in Incognito, other browsers & mobile on Wi-Fi!
-    let sse: EventSource | null = null;
-    if (typeof window !== 'undefined' && 'EventSource' in window) {
-      sse = new EventSource('/api/realtime-stream');
-      sse.onmessage = (ev) => {
-        try {
-          const parsed = JSON.parse(ev.data);
-          applyIncomingMessage(parsed);
-        } catch {
-          // ignore
-        }
-      };
-    }
-
-    // 3. BroadcastChannel for same-profile tabs
-    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-      const ch = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
-      channelRef.current = ch;
-
-      ch.onmessage = (event) => {
-        applyIncomingMessage(event.data);
-      };
-
-      return () => {
-        window.removeEventListener('storage', handleStorageChange);
-        sse?.close();
-        ch.close();
-      };
-    }
-
+    const handleOnline = () => setBrowserOnline(true);
+    const handleOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     return () => {
-      window.removeEventListener('storage', handleStorageChange);
-      sse?.close();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
-  }, [isOfflineMode]);
+  }, []);
 
-  // Live Match Clock (kept in separate state so it never overwrites localStorage in background tabs)
+  const activeMatch = useMemo<BackendMatch | null>(() => {
+    if (matches.length === 0) return null;
+    return matches.find((m) => m.id === selectedMatchId) || matches[0];
+  }, [matches, selectedMatchId]);
+
   useEffect(() => {
-    if (!clockRunning || refereeMatch.estado !== 'EN_JUEGO') return;
+    if (!activeMatch) {
+      setClockTime({ minuto: 0, segundo: 0 });
+      return;
+    }
+    setClockTime({
+      minuto: activeMatch.minutoActual,
+      segundo: activeMatch.segundoActual,
+    });
+  }, [activeMatch?.id]);
+
+  useEffect(() => {
+    if (!clockRunning || !activeMatch || activeMatch.estado === 'FINALIZADO') return;
     const interval = setInterval(() => {
       setClockTime((prev) => {
         const nextSec = prev.segundo + 1;
-        const nextMin = nextSec >= 60 ? prev.minuto + 1 : prev.minuto;
-        return {
-          minuto: nextMin,
-          segundo: nextSec >= 60 ? 0 : nextSec,
-        };
+        if (nextSec >= 60) {
+          return { minuto: prev.minuto + 1, segundo: 0 };
+        }
+        return { minuto: prev.minuto, segundo: nextSec };
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [clockRunning, refereeMatch.estado]);
+  }, [clockRunning, activeMatch]);
 
-  // Broadcast helper (publishes to BroadcastChannel AND Vite SSE Relay for Incognito/Mobile/Projector)
-  const broadcastPublicUpdate = useCallback((updatedMatch: LiveMatch, flash: FlashNotification | null) => {
+  const syncOfflineQueueNow = useCallback(async () => {
+    if (isOffline || offlineQueue.length === 0) return;
+    if (!authSession) return;
+
+    setSyncStatus('SYNCING');
+    const grouped = new Map<string, OfflineQueuedEvent[]>();
+    for (const ev of offlineQueue) {
+      const list = grouped.get(ev.matchId) || [];
+      list.push(ev);
+      grouped.set(ev.matchId, list);
+    }
+
+    const syncedIds = new Set<string>();
     const t0 = performance.now();
-    setPublicMatch(updatedMatch);
     try {
-      localStorage.setItem(STORAGE_KEY_PUBLIC, JSON.stringify(updatedMatch));
-    } catch {
-      // ignore
-    }
-    if (flash) {
-      setLastFlash(flash);
-    }
-    const elapsed = Math.max(6, Math.round((performance.now() - t0) * 10 + 7));
-    setLastSyncLatencyMs(elapsed);
-    setSyncCount((c) => c + 1);
-
-    const payload = {
-      type: 'PUBLIC_MATCH_UPDATE',
-      match: updatedMatch,
-      flash,
-      sentAtPerf: performance.now(),
-    };
-
-    channelRef.current?.postMessage(payload);
-    fetch('/api/realtime-publish', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).catch(() => {});
-  }, []);
-
-  // Toggle Offline Mode & Flush Queue when back Online
-  const toggleOfflineMode = useCallback(() => {
-    if (!isOfflineMode) {
-      setIsOfflineMode(true);
-      try {
-        localStorage.setItem(STORAGE_KEY_IS_OFFLINE, 'true');
-      } catch {
-        // ignore
+      for (const [mId, events] of grouped.entries()) {
+        const res = await apiClient.sendEventBatch(mId, {
+          minutoActual: clockTime.minuto,
+          segundoActual: clockTime.segundo,
+          events: events.map((e) => ({
+            clientEventId: e.clientEventId,
+            minuto: e.minuto,
+            segundo: e.segundo,
+            tipo: e.tipo,
+            lado: e.lado,
+            jugadorId: e.jugadorId,
+            detalle: e.detalle,
+            clientTimestampISO: e.clientTimestampISO,
+          })),
+        });
+        events.forEach((e) => syncedIds.add(e.clientEventId));
+        setMatches((prev) => prev.map((m) => (m.id === mId ? res.match : m)));
+        if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
+          setPublicBoard(res.publicBoard);
+        }
       }
-      return;
-    }
 
-    // Reconnecting from Offline -> Online! Flush offlineQueue into publicMatch
-    const syncedEvents = refereeMatch.eventosRecientes.map((ev) => ({
-      ...ev,
-      sincronizado: true,
-    }));
-    const syncedMatch: LiveMatch = {
-      ...refereeMatch,
-      eventosRecientes: syncedEvents,
-    };
-    const queuedCount = offlineQueue.length;
-
-    setIsOfflineMode(false);
-    setRefereeMatch(syncedMatch);
-    setOfflineQueue([]);
-
-    try {
-      localStorage.setItem(STORAGE_KEY_IS_OFFLINE, 'false');
-      localStorage.setItem(STORAGE_KEY_REFEREE, JSON.stringify(syncedMatch));
-      localStorage.setItem(STORAGE_KEY_OFFLINE_QUEUE, JSON.stringify([]));
+      setOfflineQueue((prev) => prev.filter((e) => !syncedIds.has(e.clientEventId)));
+      setBackendConnected(true);
+      setSyncStatus('IDLE');
+      setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));
+      setLastFlash({
+        id: `sync_${Date.now()}`,
+        tipo: 'SYNC_BATCH',
+        titulo: `COLA OFFLINE SINCRONIZADA (${syncedIds.size} eventos)`,
+        subtitulo: 'Eventos verificados con SHA-256 en servidor y publicados en vivo.',
+        timestamp: Date.now(),
+      });
+      await refreshPilotData();
     } catch {
-      // ignore
+      setSyncStatus('ERROR');
     }
+  }, [
+    isOffline,
+    offlineQueue,
+    authSession,
+    clockTime.minuto,
+    clockTime.segundo,
+    refreshPilotData,
+    selectedCategoria,
+  ]);
 
-    const flash: FlashNotification | null =
-      queuedCount > 0
-        ? {
-            id: `flash_sync_${Date.now()}`,
-            tipo: 'SYNC_BATCH',
-            titulo: `¡SINCRONIZACIÓN OFFLINE COMPLETADA (${queuedCount} EVENTOS)!`,
-            subtitulo: `Cola IndexedDB/LocalStorage vaciada con verificación criptográfica SHA-256`,
-            equipo: `${syncedMatch.equipoLocal.nombre} ${syncedMatch.equipoLocal.goles} - ${syncedMatch.equipoVisitante.goles} ${syncedMatch.equipoVisitante.nombre}`,
-            timestamp: Date.now(),
-          }
-        : null;
+  useEffect(() => {
+    if (!isOffline && offlineQueue.length > 0 && authSession) {
+      void syncOfflineQueueNow();
+    }
+  }, [isOffline, offlineQueue.length, authSession, syncOfflineQueueNow]);
 
-    broadcastPublicUpdate(syncedMatch, flash);
-  }, [isOfflineMode, refereeMatch, offlineQueue.length, broadcastPublicUpdate]);
-
-  // Register a Match Event (GOL, AMARILLA, ROJA, CAMBIO)
   const registerMatchEvent = useCallback(
-    ({
-      lado,
-      tipo,
-      jugadorId,
-      detalle,
-    }: {
+    async (params: {
       lado: TeamSide;
       tipo: EventType;
       jugadorId: string;
+      jugadorNombre: string;
       detalle?: string;
     }) => {
-      const team = lado === 'LOCAL' ? refereeMatch.equipoLocal : refereeMatch.equipoVisitante;
-      const playerObj =
-        team.nomina.find((p) => p.id === jugadorId) ||
-        team.nomina[0] || {
-          id: 'jug_default',
-          numero: 10,
-          nombre: 'Jugador Oficial',
-          posicion: 'Delantero',
-          golesBase: 0,
-        };
+      if (!activeMatch) return;
 
-      const shortName = playerObj.nombre.split(' ').slice(0, 2).join(' ');
+      const clientEventId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const nowIso = new Date().toISOString();
-      const rawHashSeed = `${refereeMatch.partidoId}-${tipo}-${team.id}-${playerObj.numero}-${nowIso}`;
-      const hashCriptografico = generateSimulatedSha256(rawHashSeed);
-
-      const newEvent: MatchEvent = {
-        id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        minuto: clockTime.minuto,
-        segundo: clockTime.segundo,
-        tipo,
-        jugador: `${shortName} (#${playerObj.numero})`,
-        jugadorNombreCorto: shortName,
-        dorsal: playerObj.numero,
-        equipoId: team.id,
-        equipo: team.nombre,
-        lado,
-        timestampISO: nowIso,
-        hashCriptografico,
-        sincronizado: !isOfflineMode,
-        detalle:
-          detalle ||
-          (tipo === 'GOL'
-            ? 'Jugada colectiva validada en planilla digital'
-            : tipo === 'AMARILLA'
-            ? 'Amonestación disciplinaria (-2 pts Fair Play)'
-            : tipo === 'ROJA'
-            ? 'Expulsión directa (-5 pts Fair Play • Suspensión automática próxima fecha)'
-            : 'Sustitución reglamentaria autorizada'),
-      };
-
-      const updateTeamStats = (t: typeof refereeMatch.equipoLocal) => {
-        if (t.id !== team.id) return t;
-        return {
-          ...t,
-          goles: tipo === 'GOL' ? t.goles + 1 : t.goles,
-          amarillas: tipo === 'AMARILLA' ? t.amarillas + 1 : t.amarillas,
-          rojas: tipo === 'ROJA' ? t.rojas + 1 : t.rojas,
-        };
-      };
-
-      const updatedRefereeMatch: LiveMatch = {
-        ...refereeMatch,
-        minutoActual: clockTime.minuto,
-        segundoActual: clockTime.segundo,
-        equipoLocal: updateTeamStats(refereeMatch.equipoLocal),
-        equipoVisitante: updateTeamStats(refereeMatch.equipoVisitante),
-        eventosRecientes: [newEvent, ...refereeMatch.eventosRecientes],
-      };
-
-      setRefereeMatch(updatedRefereeMatch);
-      try {
-        localStorage.setItem(STORAGE_KEY_REFEREE, JSON.stringify(updatedRefereeMatch));
-      } catch {
-        // ignore
-      }
-
-      // Update player stats on their digital carnet if they have one
-      setCarnets((prevCarnets) => {
-        const nextCarnets = prevCarnets.map((c) => {
-          const matchesPlayer =
-            c.club === team.nombre && c.dorsal === playerObj.numero;
-          if (!matchesPlayer) return c;
-          const nextRojas = tipo === 'ROJA' ? c.tarjetasRojas + 1 : c.tarjetasRojas;
-          return {
-            ...c,
-            golesTorneo: tipo === 'GOL' ? c.golesTorneo + 1 : c.golesTorneo,
-            tarjetasAmarillas: tipo === 'AMARILLA' ? c.tarjetasAmarillas + 1 : c.tarjetasAmarillas,
-            tarjetasRojas: nextRojas,
-            estadoDeportivo: nextRojas > 0 ? 'SANCIONADO' : c.estadoDeportivo,
-            motivoEstado:
-              nextRojas > 0
-                ? 'INHABILITADO PRÓXIMA FECHA — TARJETA ROJA EN VIVO (Sincronizado)'
-                : c.motivoEstado,
-          };
-        });
-        try {
-          localStorage.setItem(STORAGE_KEY_CARNETS, JSON.stringify(nextCarnets));
-        } catch {
-          // ignore
-        }
-        return nextCarnets;
-      });
-
-      if (isOfflineMode) {
-        setOfflineQueue((prev) => {
-          const nextQueue = [...prev, newEvent];
-          try {
-            localStorage.setItem(STORAGE_KEY_OFFLINE_QUEUE, JSON.stringify(nextQueue));
-            localStorage.setItem(STORAGE_KEY_IS_OFFLINE, 'true');
-          } catch {
-            // ignore
-          }
-          return nextQueue;
-        });
-      } else {
-        const flash: FlashNotification = {
-          id: `flash_${newEvent.id}`,
-          tipo,
-          titulo:
-            tipo === 'GOL'
-              ? `¡GOOOOL DE ${team.nombre.toUpperCase()}!`
-              : tipo === 'AMARILLA'
-              ? `TARJETA AMARILLA • ${team.nombre.toUpperCase()}`
-              : tipo === 'ROJA'
-              ? `TARJETA ROJA DIRECTA • ${team.nombre.toUpperCase()}`
-              : `CAMBIO EN ${team.nombre.toUpperCase()}`,
-          subtitulo: `${newEvent.minuto}' — ${newEvent.jugador} • ${newEvent.detalle}`,
-          equipo: team.nombre,
-          timestamp: Date.now(),
-        };
-        broadcastPublicUpdate(updatedRefereeMatch, flash);
-      }
-    },
-    [refereeMatch, clockTime, isOfflineMode, broadcastPublicUpdate]
-  );
-
-  // Close & Sign Acta Arbitral + Mutual Veeduria + Trigger WhatsApp
-  const closeAndSignActa = useCallback(
-    (actaData: Omit<ActaVeeduria, 'firmada' | 'fechaCierreISO' | 'hashActaPostgres'>) => {
-      const nowIso = new Date().toISOString();
-      const hashActaPostgres = `ACTA-IMER-2026-M101-${generateSimulatedSha256(nowIso).replace('SHA256:', '')}`;
-
-      // Calculate Fair Play impact from crowd & coaching staff behavior (scale 1-5: 5 gives +2 bonus, <3 deducts points)
-      const calcBonus = (barra: number, ct: number) => {
-        const avg = (barra + ct) / 2;
-        if (avg >= 4.5) return 2;
-        if (avg >= 4.0) return 1;
-        if (avg >= 3.0) return 0;
-        if (avg >= 2.0) return -3;
-        return -6;
-      };
-
-      const bonusLocal = calcBonus(actaData.comportamientoBarraLocal, actaData.comportamientoCTLocal);
-      const bonusVisitante = calcBonus(
-        actaData.comportamientoBarraVisitante,
-        actaData.comportamientoCTVisitante
+      const equipoNombre =
+        params.lado === 'LOCAL' ? activeMatch.localTeamNombre : activeMatch.visitorTeamNombre;
+      const hashPreview = await sha256Hex(
+        `${activeMatch.id}|${clientEventId}|${params.tipo}|${params.lado}|${nowIso}`
       );
 
-      const finalActa: ActaVeeduria = {
-        ...actaData,
-        firmada: true,
-        fechaCierreISO: nowIso,
-        hashActaPostgres,
+      const queued: OfflineQueuedEvent = {
+        clientEventId,
+        matchId: activeMatch.id,
+        minuto: clockTime.minuto,
+        segundo: clockTime.segundo,
+        tipo: params.tipo,
+        lado: params.lado,
+        jugadorId: params.jugadorId,
+        jugadorNombre: params.jugadorNombre,
+        equipoNombre,
+        detalle: params.detalle,
+        clientTimestampISO: nowIso,
+        hashPreview,
       };
 
-      const closeEvent: MatchEvent = {
-        id: `evt_close_${Date.now()}`,
-        minuto: refereeMatch.minutoActual,
-        segundo: refereeMatch.segundoActual,
-        tipo: 'FIN_PARTIDO',
-        jugador: 'Acta Firmada Digitalmente',
-        jugadorNombreCorto: 'Cierre de Acta',
-        dorsal: 0,
-        equipoId: 'imer_oficial',
-        equipo: 'Veeduría IMER Rionegro',
-        lado: 'LOCAL',
-        timestampISO: nowIso,
-        hashCriptografico: hashActaPostgres,
-        sincronizado: true,
-        detalle: `Partido finalizado (${refereeMatch.equipoLocal.goles}-${refereeMatch.equipoVisitante.goles}). Paz Deportiva auditada y firmada.`,
-      };
+      // Optimistic local scoreboard update
+      setMatches((prev) =>
+        prev.map((m) => {
+          if (m.id !== activeMatch.id) return m;
+          const isLocal = params.lado === 'LOCAL';
+          return {
+            ...m,
+            estado:
+              params.tipo === 'INICIO_TIEMPO'
+                ? 'EN_JUEGO'
+                : params.tipo === 'ENTRETIEMPO'
+                ? 'ENTRETIEMPO'
+                : params.tipo === 'FIN_PARTIDO'
+                ? 'FINALIZADO'
+                : m.estado,
+            golesLocal: m.golesLocal + (params.tipo === 'GOL' && isLocal ? 1 : 0),
+            golesVisitante: m.golesVisitante + (params.tipo === 'GOL' && !isLocal ? 1 : 0),
+            amarillasLocal: m.amarillasLocal + (params.tipo === 'AMARILLA' && isLocal ? 1 : 0),
+            amarillasVisitante: m.amarillasVisitante + (params.tipo === 'AMARILLA' && !isLocal ? 1 : 0),
+            rojasLocal: m.rojasLocal + (params.tipo === 'ROJA' && isLocal ? 1 : 0),
+            rojasVisitante: m.rojasVisitante + (params.tipo === 'ROJA' && !isLocal ? 1 : 0),
+            eventos: [
+              ...m.eventos,
+              {
+                clientEventId,
+                minuto: queued.minuto,
+                segundo: queued.segundo,
+                tipo: params.tipo,
+                lado: params.lado,
+                jugadorId: params.jugadorId,
+                jugadorNombre: params.jugadorNombre,
+                dorsal: 0,
+                equipoId: isLocal ? m.localTeamId : m.visitorTeamId,
+                equipoNombre,
+                detalle: params.detalle,
+                clientTimestampISO: nowIso,
+                serverTimestampISO: nowIso,
+                hashCriptografico: hashPreview,
+              },
+            ],
+          };
+        })
+      );
 
-      const updatedMatch: LiveMatch = {
-        ...refereeMatch,
-        estado: 'FINALIZADO',
-        equipoLocal: {
-          ...refereeMatch.equipoLocal,
-          bonusFairPlayActa: bonusLocal,
-        },
-        equipoVisitante: {
-          ...refereeMatch.equipoVisitante,
-          bonusFairPlayActa: bonusVisitante,
-        },
-        eventosRecientes: [closeEvent, ...refereeMatch.eventosRecientes.map((e) => ({ ...e, sincronizado: true }))],
-        acta: finalActa,
-      };
+      if (isOffline || !authSession) {
+        setOfflineQueue((prev) => [...prev, queued]);
+        return;
+      }
 
-      setIsOfflineMode(false);
-      setOfflineQueue([]);
-      setClockRunning(false);
-      setRefereeMatch(updatedMatch);
+      const t0 = performance.now();
       try {
-        localStorage.setItem(STORAGE_KEY_IS_OFFLINE, 'false');
-        localStorage.setItem(STORAGE_KEY_OFFLINE_QUEUE, JSON.stringify([]));
-        localStorage.setItem(STORAGE_KEY_REFEREE, JSON.stringify(updatedMatch));
+        setSyncStatus('SYNCING');
+        const res = await apiClient.sendEventBatch(activeMatch.id, {
+          minutoActual: clockTime.minuto,
+          segundoActual: clockTime.segundo,
+          events: [
+            {
+              clientEventId,
+              minuto: queued.minuto,
+              segundo: queued.segundo,
+              tipo: params.tipo,
+              lado: params.lado,
+              jugadorId: params.jugadorId,
+              detalle: params.detalle,
+              clientTimestampISO: nowIso,
+            },
+          ],
+        });
+        setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? res.match : m)));
+        if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
+          setPublicBoard(res.publicBoard);
+        }
+        setBackendConnected(true);
+        setSyncStatus('IDLE');
+        setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));
+        setLastFlash({
+          id: `flash_${Date.now()}`,
+          tipo: params.tipo,
+          titulo: `${params.tipo} · ${equipoNombre}`,
+          subtitulo: `${params.jugadorNombre} (Min ${queued.minuto}')`,
+          timestamp: Date.now(),
+        });
+        if (params.tipo === 'ROJA' && params.jugadorId) {
+          setCarnets((prev) =>
+            prev.map((c) =>
+              c.id === params.jugadorId
+                ? {
+                    ...c,
+                    estadoDeportivo: 'SANCIONADO',
+                    motivoEstado: `Tarjeta Roja directa (Min ${queued.minuto}')`,
+                  }
+                : c
+            )
+          );
+          void refreshPilotData();
+        }
       } catch {
-        // ignore
+        setSyncStatus('ERROR');
+        setOfflineQueue((prev) => [...prev, queued]);
       }
+    },
+    [activeMatch, clockTime, isOffline, authSession, refreshPilotData, selectedCategoria]
+  );
 
-      const flash: FlashNotification = {
-        id: `flash_acta_${Date.now()}`,
+  const closeAndSignActa = useCallback(
+    async (payload: {
+      comportamientoBarraLocal: number;
+      comportamientoBarraVisitante: number;
+      comportamientoCTLocal: number;
+      comportamientoCTVisitante: number;
+      arbitroPuntualidad: number;
+      arbitroImparcialidad: number;
+      arbitroTratoPedagogico: number;
+      comentarioDelegados: string;
+      observacionesArbitro: string;
+      firmaDataUrl: string;
+      firmanteArbitro: string;
+      firmanteDelegadoLocal: string;
+      firmanteDelegadoVisitante: string;
+    }) => {
+      if (!activeMatch) return null;
+      const updated = await apiClient.closeActa(activeMatch.id, payload);
+      setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? updated : m)));
+      await refreshPilotData();
+      setLastFlash({
+        id: `acta_${Date.now()}`,
         tipo: 'FIN_PARTIDO',
-        titulo: '¡ACTA ARBITRAL CERRADA Y AUDITADA EN POSTGRESQL!',
-        subtitulo: `Marcador Final: ${updatedMatch.equipoLocal.nombre} ${updatedMatch.equipoLocal.goles} - ${updatedMatch.equipoVisitante.goles} ${updatedMatch.equipoVisitante.nombre} • Hash: ${hashActaPostgres}`,
-        equipo: 'IMER Rionegro',
+        titulo: 'ACTA OFICIAL FIRMADA Y SELLADA (SHA-256)',
+        subtitulo: `${updated.localTeamNombre} ${updated.golesLocal} - ${updated.golesVisitante} ${updated.visitorTeamNombre}`,
         timestamp: Date.now(),
-      };
-
-      broadcastPublicUpdate(updatedMatch, flash);
-
-      // Prepare Official WhatsApp Notification via Digzu Meta Tech Provider
-      const waPreview: WhatsAppMessagePreview = {
-        id: `wa_acta_${Date.now()}`,
-        tipo: 'CIERRE_ACTA_PARTIDO',
-        titulo: 'Notificación Oficial de Cierre de Acta y Fair Play',
-        destinatarioNombre: 'Delegados Oficiales y Padres Suscritos (Sub-12)',
-        destinatarioTelefono: '+57 310 455 8899',
-        plantillaMeta: 'imer_cierre_acta_oficial_v1',
-        timestamp: new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }),
-        mensajeRenderizado: `⚽ *IMER RIONEGRO PLAY — ACTA OFICIAL CERRADA*\n\n📍 *Escenario:* ${updatedMatch.cancha}\n🏆 *Categoría:* Sub-12 Masculino\n\n🔴 *${updatedMatch.equipoLocal.nombre}:* ${updatedMatch.equipoLocal.goles}\n🔵 *${updatedMatch.equipoVisitante.nombre}:* ${updatedMatch.equipoVisitante.goles}\n\n🤝 *Reporte Paz Deportiva (Fair Play):*\n• ${updatedMatch.equipoLocal.nombre}: Barras ${actaData.comportamientoBarraLocal}/5 ★ | Cuerpo Técnico ${actaData.comportamientoCTLocal}/5 ★\n• ${updatedMatch.equipoVisitante.nombre}: Barras ${actaData.comportamientoBarraVisitante}/5 ★ | Cuerpo Técnico ${actaData.comportamientoCTVisitante}/5 ★\n• Evaluación Delegados al Árbitro: ${((actaData.evaluacionArbitroPorDelegados.puntualidad + actaData.evaluacionArbitroPorDelegados.imparcialidad + actaData.evaluacionArbitroPorDelegados.tratoPedagogico) / 3).toFixed(1)}/5.0 ★\n\n🔐 *Sello Inmutable:* \`${hashActaPostgres}\`\n_Enviado vía Conector Oficial Digzu Meta Tech Provider_`,
-        payloadMetaCloudApi: {
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: '573104558899',
-          type: 'template',
-          template: {
-            name: 'imer_cierre_acta_oficial_v1',
-            language: { code: 'es_CO' },
-            components: [
-              {
-                type: 'body',
-                parameters: [
-                  { type: 'text', text: updatedMatch.cancha },
-                  { type: 'text', text: `${updatedMatch.equipoLocal.nombre} ${updatedMatch.equipoLocal.goles} - ${updatedMatch.equipoVisitante.goles} ${updatedMatch.equipoVisitante.nombre}` },
-                  { type: 'text', text: hashActaPostgres },
-                ],
-              },
-            ],
-          },
-          digzu_metadata: {
-            provider: 'Digzu Meta Tech Provider',
-            graph_version: 'v19.0',
-            latency_ms: 42,
-          },
-        },
-      };
-
-      setActiveWhatsAppModal(waPreview);
-    },
-    [refereeMatch, broadcastPublicUpdate]
-  );
-
-  // Approve AI Inscription & Generate Digital Carnet + WhatsApp Notification
-  const approveInscriptionAndCreateCarnet = useCallback(
-    (aiResult: AIValidationResult): PlayerCarnet => {
-      const existingIndex = carnets.findIndex((c) => c.numeroDocumento === aiResult.numeroDocumento);
-      const newCarnet: PlayerCarnet = {
-        id: existingIndex >= 0 ? carnets[existingIndex].id : `carnet_${Date.now()}`,
-        numeroDocumento: aiResult.numeroDocumento,
-        tipoDocumento: aiResult.tipoDocumento,
-        nombres: aiResult.nombres.toUpperCase(),
-        apellidos: aiResult.apellidos.toUpperCase(),
-        fechaNacimiento: aiResult.fechaNacimiento,
-        edad: aiResult.edadCalculada,
-        categoria: `${aiResult.categoriaAsignada} Masculino`,
-        club: aiResult.clubDestino,
-        barrio: 'Rionegro',
-        dorsal: aiResult.dorsalSugerido,
-        posicion: 'Delantero',
-        eps: aiResult.epsDetectada,
-        estadoEps: aiResult.estadoAfiliacion === 'ACTIVO' ? 'ACTIVO' : 'SUSPENDIDO',
-        factorRh: 'O+',
-        estadoDeportivo: aiResult.documentoValido ? 'HABILITADO' : 'BLOQUEADO_IA',
-        motivoEstado: aiResult.documentoValido
-          ? 'HABILITADO - VALIDADO POR IA GEMINI VISION • SIN SANCIONES'
-          : aiResult.motivoRechazo || 'BLOQUEADO POR AUDITORÍA IA',
-        hashCriptograficoQR: aiResult.hashCriptograficoQR,
-        fechaExpedicion: new Date().toISOString().slice(0, 10),
-        vigencia: 'TORNEO IMER 2026',
-        fotoUrl: aiResult.fotoUrl,
-        acudiente: aiResult.acudienteNombre,
-        telefonoAcudiente: aiResult.acudienteTelefono,
-        golesTorneo: existingIndex >= 0 ? carnets[existingIndex].golesTorneo : 0,
-        tarjetasAmarillas: 0,
-        tarjetasRojas: 0,
-      };
-
-      const nextCarnets =
-        existingIndex >= 0
-          ? carnets.map((c, idx) => (idx === existingIndex ? newCarnet : c))
-          : [newCarnet, ...carnets];
-
-      setCarnets(nextCarnets);
-      setSelectedCarnetId(newCarnet.id);
-
-      channelRef.current?.postMessage({
-        type: 'CARNETS_UPDATE',
-        carnets: nextCarnets,
-        sentAtPerf: performance.now(),
       });
-
-      const waPreview: WhatsAppMessagePreview = {
-        id: `wa_carnet_${Date.now()}`,
-        tipo: 'CARNET_APROBADO',
-        titulo: 'Carné Digital QR Emitido y Enviado al Acudiente',
-        destinatarioNombre: `${aiResult.acudienteNombre} (Acudiente de ${aiResult.nombres})`,
-        destinatarioTelefono: aiResult.acudienteTelefono,
-        plantillaMeta: 'imer_carnet_digital_aprobado_v1',
-        timestamp: new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }),
-        mensajeRenderizado: `🪪 *IMER RIONEGRO PLAY — INSCRIPCIÓN APROBADA CON IA*\n\nHola *${aiResult.acudienteNombre}*, la documentación de *${aiResult.nombres} ${aiResult.apellidos}* fue verificada exitosamente mediante Visión Artificial.\n\n✅ *Documento:* ${aiResult.tipoDocumento} ${aiResult.numeroDocumento}\n🎂 *Edad Calculada:* ${aiResult.edadCalculada} años\n🏅 *Categoría Asignada:* ${aiResult.categoriaAsignada} Masculino\n🏥 *Seguridad Social:* ${aiResult.epsDetectada} (${aiResult.estadoAfiliacion})\n🛡️ *Club:* ${aiResult.clubDestino} (#${aiResult.dorsalSugerido})\n\n🔐 *Firma QR Antifraude:*\n\`${aiResult.hashCriptograficoQR}\`\n\n📲 _Tu Carné Digital ya está activo en la Billetera Rionegro Play para presentar en cancha._`,
-        payloadMetaCloudApi: {
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: aiResult.acudienteTelefono.replace(/[^0-9]/g, ''),
-          type: 'template',
-          template: {
-            name: 'imer_carnet_digital_aprobado_v1',
-            language: { code: 'es_CO' },
-            components: [
-              {
-                type: 'header',
-                parameters: [{ type: 'image', image: { link: 'https://rionegroplay.gov.co/api/qr/' + aiResult.hashCriptograficoQR } }],
-              },
-              {
-                type: 'body',
-                parameters: [
-                  { type: 'text', text: `${aiResult.nombres} ${aiResult.apellidos}` },
-                  { type: 'text', text: aiResult.categoriaAsignada },
-                  { type: 'text', text: aiResult.clubDestino },
-                  { type: 'text', text: aiResult.hashCriptograficoQR },
-                ],
-              },
-            ],
-          },
-          digzu_metadata: {
-            provider: 'Digzu Meta Tech Provider',
-            graph_version: 'v19.0',
-            ai_confidence: aiResult.confianzaIA,
-          },
-        },
-      };
-
-      setActiveWhatsAppModal(waPreview);
-      return newCarnet;
+      return updated.acta;
     },
-    [carnets]
+    [activeMatch, refreshPilotData]
   );
 
-  const triggerWhatsAppPreview = useCallback((msg: WhatsAppMessagePreview) => {
-    setActiveWhatsAppModal(msg);
+  const addLocalCarnet = useCallback((carnet: PlayerCarnet) => {
+    setCarnets((prev) => [carnet, ...prev.filter((c) => c.id !== carnet.id)]);
+    setSelectedCarnetId(carnet.id);
   }, []);
 
-  // Reset Demo to 1 - 1
-  const resetDemoTo1v1 = useCallback(() => {
-    setPublicMatch(INITIAL_LIVE_MATCH);
-    setRefereeMatch(INITIAL_LIVE_MATCH);
-    setOfflineQueue([]);
-    setIsOfflineMode(false);
-    setClockRunning(true);
-    setLastFlash({
-      id: `flash_reset_${Date.now()}`,
-      tipo: 'INICIO_TIEMPO',
-      titulo: 'DEMO REINICIADA: MARCADOR 1 - 1 (MINUTO 38\')',
-      subtitulo: 'Leones Rionegro y Talentos San Antonio empatados en el 1er lugar. ¡Lista para el jurado!',
-      equipo: 'IMER Rionegro',
-      timestamp: Date.now(),
-    });
-    localStorage.setItem(STORAGE_KEY_PUBLIC, JSON.stringify(INITIAL_LIVE_MATCH));
-    localStorage.setItem(STORAGE_KEY_REFEREE, JSON.stringify(INITIAL_LIVE_MATCH));
-    localStorage.removeItem(STORAGE_KEY_OFFLINE_QUEUE);
-    localStorage.setItem(STORAGE_KEY_IS_OFFLINE, 'false');
-    const resetPayload = {
-      type: 'RESET_DEMO',
-      sentAtPerf: performance.now(),
+  const loginWithPin = useCallback(async (pin: string, role: UserRole, displayName?: string) => {
+    const session = await apiClient.login(pin, role, displayName);
+    setAuthSession(session);
+    setLoginModalRole(null);
+  }, []);
+
+  const logout = useCallback(() => {
+    apiClient.logout();
+    setAuthSession(null);
+    setVenues([]);
+    setPlayers([]);
+    setRosterPlayers([]);
+  }, []);
+
+  const availableCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addCat = (c?: string) => {
+      const clean = (c || '').trim();
+      if (!clean) return;
+      if (!seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+      }
     };
-    channelRef.current?.postMessage(resetPayload);
-    fetch('/api/realtime-publish', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(resetPayload),
-    }).catch(() => {});
-  }, []);
+    IMER_CATEGORIES.forEach(addCat);
+    teams.forEach((t) => addCat(t.categoriaId));
+    matches.forEach((m) => addCat(m.categoriaId));
+    addCat(selectedCategoria);
+    return list;
+  }, [teams, matches, selectedCategoria]);
 
-  // Compute Real-Time Standings (< 500ms) from BASE_STANDINGS + publicMatch
-  const tablaPosiciones: ComputedStanding[] = useMemo(() => {
-    const local = publicMatch.equipoLocal;
-    const visit = publicMatch.equipoVisitante;
-
-    const rawRows = BASE_STANDINGS.map((base) => {
-      if (base.equipoId === local.id) {
-        const pj = base.pjBase + 1;
-        const win = local.goles > visit.goles ? 1 : 0;
-        const draw = local.goles === visit.goles ? 1 : 0;
-        const loss = local.goles < visit.goles ? 1 : 0;
-        const pg = base.pgBase + win;
-        const pe = base.peBase + draw;
-        const pp = base.ppBase + loss;
-        const gf = base.gfBase + local.goles;
-        const gc = base.gcBase + visit.goles;
-        const dg = gf - gc;
-        const pts = pg * 3 + pe * 1;
-        const puntosFairPlay = Math.max(
-          0,
-          Math.min(
-            100,
-            base.puntosFairPlayBase - local.amarillas * 2 - local.rojas * 5 + local.bonusFairPlayActa
-          )
-        );
-        return {
-          equipoId: base.equipoId,
-          equipo: base.equipo,
-          barrio: base.barrio,
-          pj,
-          pg,
-          pe,
-          pp,
-          gf,
-          gc,
-          dg,
-          pts,
-          puntosFairPlay,
-          amarillasPartido: local.amarillas,
-          rojasPartido: local.rojas,
-          enVivoAhora: publicMatch.estado !== 'FINALIZADO',
-        };
-      }
-
-      if (base.equipoId === visit.id) {
-        const pj = base.pjBase + 1;
-        const win = visit.goles > local.goles ? 1 : 0;
-        const draw = visit.goles === local.goles ? 1 : 0;
-        const loss = visit.goles < local.goles ? 1 : 0;
-        const pg = base.pgBase + win;
-        const pe = base.peBase + draw;
-        const pp = base.ppBase + loss;
-        const gf = base.gfBase + visit.goles;
-        const gc = base.gcBase + local.goles;
-        const dg = gf - gc;
-        const pts = pg * 3 + pe * 1;
-        const puntosFairPlay = Math.max(
-          0,
-          Math.min(
-            100,
-            base.puntosFairPlayBase - visit.amarillas * 2 - visit.rojas * 5 + visit.bonusFairPlayActa
-          )
-        );
-        return {
-          equipoId: base.equipoId,
-          equipo: base.equipo,
-          barrio: base.barrio,
-          pj,
-          pg,
-          pe,
-          pp,
-          gf,
-          gc,
-          dg,
-          pts,
-          puntosFairPlay,
-          amarillasPartido: visit.amarillas,
-          rojasPartido: visit.rojas,
-          enVivoAhora: publicMatch.estado !== 'FINALIZADO',
-        };
-      }
-
-      const dg = base.gfBase - base.gcBase;
-      const pts = base.pgBase * 3 + base.peBase * 1;
-      return {
-        equipoId: base.equipoId,
-        equipo: base.equipo,
-        barrio: base.barrio,
-        pj: base.pjBase,
-        pg: base.pgBase,
-        pe: base.peBase,
-        pp: base.ppBase,
-        gf: base.gfBase,
-        gc: base.gcBase,
-        dg,
-        pts,
-        puntosFairPlay: base.puntosFairPlayBase,
-        amarillasPartido: 0,
-        rojasPartido: 0,
-        enVivoAhora: false,
-      };
-    });
-
-    // Official IMER tie-breaker: 1) PTS, 2) Juego Limpio (Fair Play) or DG -> Standard: PTS, DG, GF, FairPlay
-    rawRows.sort((a, b) => {
-      if (b.pts !== a.pts) return b.pts - a.pts;
-      if (b.dg !== a.dg) return b.dg - a.dg;
-      if (b.gf !== a.gf) return b.gf - a.gf;
-      return b.puntosFairPlay - a.puntosFairPlay;
-    });
-
-    return rawRows.map((row, idx) => {
-      const pos = idx + 1;
-      const prevPos = prevRankMapRef.current[row.equipoId] ?? pos;
-      const cambioPos: 'UP' | 'DOWN' | 'SAME' =
-        pos < prevPos ? 'UP' : pos > prevPos ? 'DOWN' : 'SAME';
-      prevRankMapRef.current[row.equipoId] = pos;
-      return {
-        ...row,
-        pos,
-        posAnterior: prevPos,
-        cambioPos,
-      };
-    });
-  }, [publicMatch]);
-
-  // Ranking Fair Play sorted specifically by Puntos Fair Play
-  const rankingFairPlay: ComputedStanding[] = useMemo(() => {
-    return [...tablaPosiciones].sort((a, b) => {
-      if (b.puntosFairPlay !== a.puntosFairPlay) return b.puntosFairPlay - a.puntosFairPlay;
-      return b.pts - a.pts;
-    });
-  }, [tablaPosiciones]);
-
-  // Compute Real-Time Top Scorers (< 500ms)
-  const tablaGoleadores: ComputedScorer[] = useMemo(() => {
-    const goalEvents = publicMatch.eventosRecientes.filter((e) => e.tipo === 'GOL');
-
-    const countGoalsFor = (equipoId: string, dorsal: number) =>
-      goalEvents.filter((e) => e.equipoId === equipoId && e.dorsal === dorsal).length;
-
-    const livePlayers: {
-      jugador: string;
-      dorsal: number;
-      equipo: string;
-      goles: number;
-      golesHoy: number;
-      enVivoAhora: boolean;
-    }[] = [];
-
-    for (const p of publicMatch.equipoLocal.nomina) {
-      const golesHoy = countGoalsFor(publicMatch.equipoLocal.id, p.numero);
-      const total = p.golesBase + golesHoy;
-      if (total > 0) {
-        livePlayers.push({
-          jugador: p.nombre.split(' ').slice(0, 2).join(' '),
-          dorsal: p.numero,
-          equipo: publicMatch.equipoLocal.nombre,
-          goles: total,
-          golesHoy,
-          enVivoAhora: true,
-        });
-      }
-    }
-
-    for (const p of publicMatch.equipoVisitante.nomina) {
-      const golesHoy = countGoalsFor(publicMatch.equipoVisitante.id, p.numero);
-      const total = p.golesBase + golesHoy;
-      if (total > 0) {
-        livePlayers.push({
-          jugador: p.nombre.split(' ').slice(0, 2).join(' '),
-          dorsal: p.numero,
-          equipo: publicMatch.equipoVisitante.nombre,
-          goles: total,
-          golesHoy,
-          enVivoAhora: true,
-        });
-      }
-    }
-
-    for (const ext of EXTERNAL_SCORERS) {
-      livePlayers.push({
-        ...ext,
-        golesHoy: 0,
-        enVivoAhora: false,
-      });
-    }
-
-    livePlayers.sort((a, b) => {
-      if (b.goles !== a.goles) return b.goles - a.goles;
-      return b.golesHoy - a.golesHoy;
-    });
-
-    return livePlayers.slice(0, 6).map((item, index) => {
-      const pos = index + 1;
-      const key = `${item.equipo}-${item.dorsal}`;
-      const prevPos = prevScorerRankMapRef.current[key] ?? pos;
-      const cambioPos: 'UP' | 'DOWN' | 'SAME' =
-        pos < prevPos ? 'UP' : pos > prevPos ? 'DOWN' : 'SAME';
-      prevScorerRankMapRef.current[key] = pos;
-      return {
-        ...item,
-        pos,
-        posAnterior: prevPos,
-        cambioPos,
-      };
-    });
-  }, [publicMatch]);
-
-  // Exact Firestore Aggregate Document representation (Section 3.1 of Spec)
-  const firestoreAggregateDoc = useMemo(() => {
-    return {
-      _firestorePath: 'torneos/imer_2026/categorias/sub_12_masculino',
-      _patronArquitectura: 'Documento Agregado Reactivo (1 lectura por padre = Costo $0)',
-      categoriaId: 'sub_12_masculino',
-      nombre: 'Categoría Sub-12 Masculino - Torneo IMER',
-      ultimaActualizacion: new Date().toISOString(),
-      partidosEnVivo: [
-        {
-          partidoId: publicMatch.partidoId,
-          cancha: publicMatch.cancha,
-          estado: publicMatch.estado,
-          minutoActual: publicMatch.minutoActual,
-          equipoLocal: {
-            id: publicMatch.equipoLocal.id,
-            nombre: publicMatch.equipoLocal.nombre,
-            goles: publicMatch.equipoLocal.goles,
-            amarillas: publicMatch.equipoLocal.amarillas,
-            rojas: publicMatch.equipoLocal.rojas,
-          },
-          equipoVisitante: {
-            id: publicMatch.equipoVisitante.id,
-            nombre: publicMatch.equipoVisitante.nombre,
-            goles: publicMatch.equipoVisitante.goles,
-            amarillas: publicMatch.equipoVisitante.amarillas,
-            rojas: publicMatch.equipoVisitante.rojas,
-          },
-          arbitro: publicMatch.arbitro,
-          eventosRecientes: publicMatch.eventosRecientes.slice(0, 5).map((e) => ({
-            minuto: e.minuto,
-            tipo: e.tipo,
-            jugador: e.jugador,
-            equipo: e.equipo,
-            hash: e.hashCriptografico,
-          })),
-        },
-      ],
-      tablaPosiciones: tablaPosiciones.map((t) => ({
-        pos: t.pos,
-        equipo: t.equipo,
-        pj: t.pj,
-        pg: t.pg,
-        pe: t.pe,
-        pp: t.pp,
-        gf: t.gf,
-        gc: t.gc,
-        dg: t.dg,
-        pts: t.pts,
-        puntosFairPlay: t.puntosFairPlay,
-      })),
-      goleadores: tablaGoleadores.map((g) => ({
-        jugador: g.jugador,
-        equipo: g.equipo,
-        goles: g.goles,
-      })),
-    };
-  }, [publicMatch, tablaPosiciones, tablaGoleadores]);
-
-  const handleSetGeminiKey = useCallback((k: string) => {
-    setGeminiApiKey(k);
-    localStorage.setItem('rionegro_play_gemini_key', k);
-  }, []);
-
-  const handleSetWebhookUrl = useCallback((url: string) => {
-    setDigzuWebhookUrl(url);
-    localStorage.setItem('rionegro_play_digzu_webhook', url);
-  }, []);
-
-  const refereeMatchWithClock = useMemo(
-    () => ({
-      ...refereeMatch,
-      minutoActual: clockTime.minuto,
-      segundoActual: clockTime.segundo,
-    }),
-    [refereeMatch, clockTime]
+  return (
+    <TournamentContext.Provider
+      value={{
+        activeTab,
+        setActiveTab,
+        themeMode,
+        setThemeMode,
+        authSession,
+        loginModalRole,
+        openLoginModal: (role = 'ARBITRO') => setLoginModalRole(role),
+        closeLoginModal: () => setLoginModalRole(null),
+        loginWithPin,
+        logout,
+        backendConnected,
+        firestoreLive,
+        browserOnline,
+        simulatedOffline,
+        isOffline,
+        toggleSimulatedOffline: () => setSimulatedOffline((v) => !v),
+        syncStatus,
+        lastSyncLatencyMs,
+        lastFlash,
+        selectedCategoria,
+        setSelectedCategoria,
+        availableCategories,
+        publicBoard,
+        matches,
+        selectedMatchId,
+        setSelectedMatchId,
+        activeMatch,
+        venues,
+        teams,
+        players,
+        rosterPlayers,
+        carnets,
+        selectedCarnetId,
+        setSelectedCarnetId,
+        addLocalCarnet,
+        offlineQueue,
+        clockRunning,
+        setClockRunning,
+        clockTime,
+        registerMatchEvent,
+        syncOfflineQueueNow,
+        closeAndSignActa,
+        refreshPilotData,
+        whatsAppModal,
+        openWhatsAppModal: (state) => setWhatsAppModal(state),
+        closeWhatsAppModal: () => setWhatsAppModal(null),
+      }}
+    >
+      {children}
+    </TournamentContext.Provider>
   );
-
-  const publicMatchWithClock = useMemo(
-    () => ({
-      ...publicMatch,
-      minutoActual: isOfflineMode ? publicMatch.minutoActual : clockTime.minuto,
-      segundoActual: isOfflineMode ? publicMatch.segundoActual : clockTime.segundo,
-    }),
-    [publicMatch, isOfflineMode, clockTime]
-  );
-
-  const value: TournamentContextValue = {
-    activeTab,
-    setActiveTab,
-    refereeMatch: refereeMatchWithClock,
-    publicMatch: publicMatchWithClock,
-    isOfflineMode,
-    toggleOfflineMode,
-    offlineQueue,
-    clockRunning,
-    setClockRunning,
-    lastSyncLatencyMs,
-    syncCount,
-    lastFlash,
-    tablaPosiciones,
-    rankingFairPlay,
-    tablaGoleadores,
-    firestoreAggregateDoc,
-    carnets,
-    selectedCarnetId,
-    setSelectedCarnetId,
-    registerMatchEvent,
-    closeAndSignActa,
-    approveInscriptionAndCreateCarnet,
-    activeWhatsAppModal,
-    setActiveWhatsAppModal,
-    triggerWhatsAppPreview,
-    geminiApiKey,
-    setGeminiApiKey: handleSetGeminiKey,
-    digzuWebhookUrl,
-    setDigzuWebhookUrl: handleSetWebhookUrl,
-    resetDemoTo1v1,
-  };
-
-  return <TournamentContext.Provider value={value}>{children}</TournamentContext.Provider>;
 };
 
 export function useTournament(): TournamentContextValue {
   const ctx = useContext(TournamentContext);
-  if (!ctx) {
-    throw new Error('useTournament must be used within a TournamentProvider');
-  }
+  if (!ctx) throw new Error('useTournament must be used inside TournamentProvider');
   return ctx;
 }
