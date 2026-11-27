@@ -133,6 +133,7 @@ export const apiClient = {
   ): Promise<ValidateInscriptionResponse> {
     return request('/api/inscriptions/validate', {
       method: 'POST',
+      auth: true,
       body: JSON.stringify(payload),
     });
   },
@@ -142,6 +143,7 @@ export const apiClient = {
   ): Promise<ApproveInscriptionResponse> {
     return request('/api/inscriptions/approve', {
       method: 'POST',
+      auth: true,
       body: JSON.stringify(payload),
     });
   },
@@ -152,11 +154,13 @@ export const apiClient = {
   },
 
   async getPublicBoard(categoriaId: string): Promise<BackendPublicBoard> {
-    return request(`/api/public/board/${encodeURIComponent(categoriaId)}`);
+    return request(`/api/public/board/${encodeURIComponent(categoriaId)}`, {
+      cache: 'no-store',
+    });
   },
 
   async listMatches(): Promise<BackendMatch[]> {
-    return request('/api/matches');
+    return request('/api/matches', { cache: 'no-store' });
   },
 
   async listPublicTeams(): Promise<BackendTeam[]> {

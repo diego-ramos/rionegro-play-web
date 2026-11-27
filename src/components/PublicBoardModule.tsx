@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -15,7 +15,135 @@ import {
   Zap,
 } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
+import { BackendMatch, BackendPublicMatchSummary } from '../types/rionegroPlay';
 import { whatsappPresetLinks } from '../utils/whatsappLinks';
+
+interface EventVisualStyle {
+  bannerClass: string;
+  borderClass: string;
+  cardHighlightClass: string;
+  labelClass: string;
+}
+
+function getEventVisualStyle(tipo: string): EventVisualStyle {
+  switch (tipo.trim().toUpperCase()) {
+    case 'GOL':
+      return {
+        bannerClass: 'bg-emerald-500 text-slate-950',
+        borderClass: 'border-emerald-400 shadow-emerald-500/20',
+        cardHighlightClass: 'match-event-popup match-popup-gol',
+        labelClass: 'text-emerald-400',
+      };
+    case 'AMARILLA':
+      return {
+        bannerClass: 'bg-amber-400 text-slate-950',
+        borderClass: 'border-amber-400 shadow-amber-400/25',
+        cardHighlightClass: 'match-event-popup match-popup-amarilla',
+        labelClass: 'text-amber-400',
+      };
+    case 'ROJA':
+      return {
+        bannerClass: 'imer-solid-dark bg-rose-600 text-white',
+        borderClass: 'border-rose-500 shadow-rose-500/25',
+        cardHighlightClass: 'match-event-popup match-popup-roja',
+        labelClass: 'text-rose-400',
+      };
+    case 'INICIO_TIEMPO':
+      return {
+        bannerClass: 'imer-solid-dark bg-sky-600 text-white',
+        borderClass: 'border-sky-400 shadow-sky-500/20',
+        cardHighlightClass: 'match-event-popup match-popup-sky',
+        labelClass: 'text-sky-400',
+      };
+    case 'ENTRETIEMPO':
+      return {
+        bannerClass: 'imer-solid-dark bg-indigo-600 text-white',
+        borderClass: 'border-indigo-400 shadow-indigo-500/20',
+        cardHighlightClass: 'match-event-popup match-popup-indigo',
+        labelClass: 'text-sky-400',
+      };
+    case 'FIN_PARTIDO':
+      return {
+        bannerClass: 'imer-solid-dark bg-[#16325C] text-white',
+        borderClass: 'border-[#16325C] shadow-blue-900/25',
+        cardHighlightClass: 'match-event-popup match-popup-navy',
+        labelClass: 'text-sky-400',
+      };
+    case 'REPORTE_FAIR_PLAY':
+      return {
+        bannerClass: 'imer-solid-dark bg-teal-600 text-white',
+        borderClass: 'border-teal-400 shadow-teal-500/20',
+        cardHighlightClass: 'match-event-popup match-popup-teal',
+        labelClass: 'text-emerald-400',
+      };
+    default:
+      return {
+        bannerClass: 'imer-solid-dark bg-sky-600 text-white',
+        borderClass: 'border-sky-400 shadow-sky-500/20',
+        cardHighlightClass: 'match-event-popup match-popup-sky',
+        labelClass: 'text-sky-400',
+      };
+  }
+}
+
+interface ClockAnchor {
+  sig: string;
+  baseTotalSeconds: number;
+  anchorMs: number;
+}
+
+function buildMatchClockSig(match: BackendPublicMatchSummary): string {
+  const lastEv =
+    match.eventosRecientes.length > 0
+      ? match.eventosRecientes[match.eventosRecientes.length - 1]
+      : null;
+  return `${match.estado}|${match.minutoActual}|${match.eventosRecientes.length}|${
+    lastEv ? `${lastEv.minuto}:${lastEv.segundo}` : ''
+  }`;
+}
+
+function computeClockAnchor(
+  match: BackendPublicMatchSummary,
+  backendMatch: BackendMatch | undefined,
+  boardUpdatedISO: string
+): ClockAnchor {
+  const sig = buildMatchClockSig(match);
+  const lastEv =
+    match.eventosRecientes.length > 0
+      ? match.eventosRecientes[match.eventosRecientes.length - 1]
+      : null;
+
+  const parsedBoardMs = Date.parse(boardUpdatedISO);
+  const safeBoardMs = Number.isFinite(parsedBoardMs) ? parsedBoardMs : Date.now();
+
+  if (
+    backendMatch &&
+    backendMatch.eventos.length >= match.eventosRecientes.length &&
+    backendMatch.minutoActual >= match.minutoActual
+  ) {
+    const baseTotalSeconds = backendMatch.minutoActual * 60 + backendMatch.segundoActual;
+    const lastBackendEv =
+      backendMatch.eventos.length > 0
+        ? backendMatch.eventos[backendMatch.eventos.length - 1]
+        : null;
+    const evTs =
+      lastBackendEv?.serverTimestampISO || lastBackendEv?.clientTimestampISO || '';
+    const parsedEvMs = evTs ? Date.parse(evTs) : NaN;
+    return {
+      sig,
+      baseTotalSeconds,
+      anchorMs: Number.isFinite(parsedEvMs) ? parsedEvMs : safeBoardMs,
+    };
+  }
+
+  const lastEvSecond =
+    lastEv && lastEv.minuto === match.minutoActual ? lastEv.segundo : 0;
+  return {
+    sig,
+    baseTotalSeconds: match.minutoActual * 60 + lastEvSecond,
+    anchorMs: safeBoardMs,
+  };
+}
 
 export const PublicBoardModule: React.FC = () => {
   const {
@@ -34,16 +162,75 @@ export const PublicBoardModule: React.FC = () => {
   } = useTournament();
 
   const [flashClass, setFlashClass] = useState('');
+  const [highlightedMatch, setHighlightedMatch] = useState<{
+    matchId: string;
+    className: string;
+  } | null>(null);
+
+  const visibleFlash =
+    lastFlash &&
+    (!lastFlash.categoriaId ||
+      lastFlash.categoriaId.toLowerCase() === selectedCategoria.toLowerCase())
+      ? lastFlash
+      : null;
 
   useEffect(() => {
-    if (!lastFlash) return;
-    setFlashClass('border-emerald-400 shadow-emerald-500/20');
-    const timer = setTimeout(() => setFlashClass(''), 1600);
+    if (!visibleFlash) {
+      setFlashClass('');
+      setHighlightedMatch(null);
+      return;
+    }
+    const style = getEventVisualStyle(visibleFlash.tipo);
+    setFlashClass(style.borderClass);
+    setHighlightedMatch(
+      visibleFlash.matchId
+        ? { matchId: visibleFlash.matchId, className: style.cardHighlightClass }
+        : null
+    );
+    const timer = setTimeout(() => {
+      setFlashClass('');
+      setHighlightedMatch(null);
+    }, 2400);
     return () => clearTimeout(timer);
-  }, [lastFlash]);
+  }, [visibleFlash, selectedCategoria]);
 
-  const featuredMatch =
-    publicBoard.partidosEnVivo[0] || publicBoard.programacion[0] || null;
+  const liveMatches = publicBoard.partidosEnVivo;
+  const fallbackMatch = liveMatches.length === 0 ? publicBoard.programacion[0] || null : null;
+  const hasRunningLiveMatch = liveMatches.some((m) => m.estado === 'EN_JUEGO');
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const clockAnchorsRef = useRef<Map<string, ClockAnchor>>(new Map());
+
+  useEffect(() => {
+    const activeIds = new Set<string>();
+    for (const m of publicBoard.partidosEnVivo) {
+      if (m.estado !== 'EN_JUEGO') continue;
+      activeIds.add(m.matchId);
+      const sig = buildMatchClockSig(m);
+      const existing = clockAnchorsRef.current.get(m.matchId);
+      if (!existing || existing.sig !== sig) {
+        const backendMatch = matches.find((bm) => bm.id === m.matchId);
+        clockAnchorsRef.current.set(
+          m.matchId,
+          computeClockAnchor(m, backendMatch, publicBoard.ultimaActualizacionISO)
+        );
+      }
+    }
+    for (const key of clockAnchorsRef.current.keys()) {
+      if (!activeIds.has(key)) {
+        clockAnchorsRef.current.delete(key);
+      }
+    }
+  }, [publicBoard.partidosEnVivo, publicBoard.ultimaActualizacionISO, matches]);
+
+  useEffect(() => {
+    if (!hasRunningLiveMatch) return;
+    setNowMs(Date.now());
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [hasRunningLiveMatch]);
 
   const getMapsLink = (url: string | null, lat: number | null, lng: number | null) => {
     if (url) return url;
@@ -53,9 +240,148 @@ export const PublicBoardModule: React.FC = () => {
     return null;
   };
 
-  const featuredMapsUrl = featuredMatch
-    ? getMapsLink(featuredMatch.venueMapsUrl, featuredMatch.venueLat, featuredMatch.venueLng)
-    : null;
+  const renderMatchCard = (match: BackendPublicMatchSummary) => {
+    const mapsUrl = getMapsLink(match.venueMapsUrl, match.venueLat, match.venueLng);
+    const isLive = match.estado === 'EN_JUEGO' || match.estado === 'ENTRETIEMPO';
+    const lastEvent =
+      match.eventosRecientes.length > 0
+        ? match.eventosRecientes[match.eventosRecientes.length - 1]
+        : null;
+
+    const isHighlighted = highlightedMatch?.matchId === match.matchId;
+
+    let displayMin = match.minutoActual;
+    let displaySec = 0;
+    if (match.estado === 'EN_JUEGO') {
+      const sig = buildMatchClockSig(match);
+      const existing = clockAnchorsRef.current.get(match.matchId);
+      const anchor =
+        existing && existing.sig === sig
+          ? existing
+          : computeClockAnchor(
+              match,
+              matches.find((bm) => bm.id === match.matchId),
+              publicBoard.ultimaActualizacionISO
+            );
+      const elapsedSec = Math.max(0, Math.floor((nowMs - anchor.anchorMs) / 1000));
+      const totalSec = anchor.baseTotalSeconds + elapsedSec;
+      displayMin = Math.floor(totalSec / 60);
+      displaySec = totalSec % 60;
+    }
+
+    return (
+      <div
+        key={match.matchId}
+        className={`rounded-2xl border bg-gradient-to-b from-slate-950 to-slate-900 p-4 space-y-3 transition-all duration-300 ${
+          isHighlighted ? highlightedMatch.className : 'border-slate-800'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
+              <Radio className={`h-3.5 w-3.5 ${isLive ? 'animate-pulse' : ''}`} />
+              {match.estado === 'FINALIZADO'
+                ? 'PARTIDO FINALIZADO'
+                : match.estado === 'ENTRETIEMPO'
+                ? `ENTRETIEMPO • MIN ${match.minutoActual}'`
+                : match.estado === 'PROGRAMADO'
+                ? `PROGRAMADO • ${match.fechaTorneo}`
+                : `EN JUEGO • MINUTO ${displayMin}'`}
+            </span>
+            {match.estado === 'EN_JUEGO' && (
+              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-black tabular-nums text-emerald-300">
+                {String(displayMin).padStart(2, '0')}:{String(displaySec).padStart(2, '0')}
+              </span>
+            )}
+            {match.estado !== 'PROGRAMADO' && match.fechaTorneo && (
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                {match.fechaTorneo}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+              <MapPin className="h-3.5 w-3.5 text-[#EFC526]" />
+              {match.venueNombre}
+            </span>
+            {mapsUrl && (
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300"
+              >
+                <Navigation className="h-3 w-3" />
+                Cómo llegar (GPS)
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-11 items-center gap-2 text-center py-1">
+          <div className="col-span-4 text-left">
+            <h3 className="text-sm sm:text-base font-black text-white">
+              {match.localTeamNombre}
+            </h3>
+            <div className="mt-1 flex gap-1.5 text-[10px]">
+              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
+                🟨 {match.amarillasLocal}
+              </span>
+              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
+                🟥 {match.rojasLocal}
+              </span>
+            </div>
+          </div>
+
+          <div className="col-span-3 flex items-center justify-center gap-2">
+            <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-slate-950 font-mono text-2xl font-black text-emerald-400">
+              {match.golesLocal}
+            </span>
+            <span className="text-xs font-black text-slate-500">VS</span>
+            <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-sky-500/40 bg-slate-950 font-mono text-2xl font-black text-sky-400">
+              {match.golesVisitante}
+            </span>
+          </div>
+
+          <div className="col-span-4 text-right">
+            <h3 className="text-sm sm:text-base font-black text-white">
+              {match.visitorTeamNombre}
+            </h3>
+            <div className="mt-1 flex justify-end gap-1.5 text-[10px]">
+              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
+                🟨 {match.amarillasVisitante}
+              </span>
+              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
+                🟥 {match.rojasVisitante}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {isLive && lastEvent && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px] text-slate-300">
+            <span className="truncate">
+              <strong className={getEventVisualStyle(lastEvent.tipo).labelClass}>
+                {lastEvent.minuto}&apos; {lastEvent.tipo}
+              </strong>
+              {' · '}
+              {lastEvent.jugador} ({lastEvent.equipo})
+            </span>
+            <span className="shrink-0 font-mono text-[10px] text-slate-400">
+              {match.eventosRecientes.length} ev.
+            </span>
+          </div>
+        )}
+
+        {match.actaFirmada && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+            Acta Arbitral y Veeduría Firmada Digitalmente
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -81,7 +407,7 @@ export const PublicBoardModule: React.FC = () => {
               {firestoreLive
                 ? 'Firestore onSnapshot En Vivo (< 500ms)'
                 : backendConnected
-                ? 'Conectado a rionegro-play-api'
+                ? 'Sincronización en Vivo vía rionegro-play-api (auto cada 2s)'
                 : 'Modo Vista Previa Local (sin conexión al backend)'}
             </p>
           </div>
@@ -150,95 +476,41 @@ export const PublicBoardModule: React.FC = () => {
         </div>
       </div>
 
-      {lastFlash && (
-        <div className="bg-emerald-500 text-slate-950 px-4 py-2 flex items-center justify-between text-xs font-black">
+      {visibleFlash && (
+        <div
+          className={`${
+            getEventVisualStyle(visibleFlash.tipo).bannerClass
+          } px-4 py-2 flex items-center justify-between text-xs font-black transition-colors duration-200`}
+        >
           <span className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4" />
-            {lastFlash.titulo} — {lastFlash.subtitulo}
+            <Sparkles className="h-4 w-4 shrink-0" />
+            {visibleFlash.titulo} — {visibleFlash.subtitulo}
           </span>
           <span className="font-mono text-[10px]">{lastSyncLatencyMs}ms</span>
         </div>
       )}
 
       <div className="p-4 space-y-5">
-        {/* Featured Live / Upcoming Match + GPS Button */}
-        {featuredMatch ? (
-          <div className="rounded-2xl border border-slate-800 bg-gradient-to-b from-slate-950 to-slate-900 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-400">
-                <Radio className="h-3.5 w-3.5 animate-pulse" />
-                {featuredMatch.estado === 'FINALIZADO'
-                  ? 'PARTIDO FINALIZADO'
-                  : featuredMatch.estado === 'PROGRAMADO'
-                  ? `PROGRAMADO • ${featuredMatch.fechaTorneo}`
-                  : `EN JUEGO • MINUTO ${featuredMatch.minutoActual}'`}
+        {/* Live / Upcoming Matches + GPS */}
+        {liveMatches.length > 1 ? (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-400">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                Partidos en Vivo Simultáneos ({liveMatches.length})
               </span>
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
-                  <MapPin className="h-3.5 w-3.5 text-[#EFC526]" />
-                  {featuredMatch.venueNombre}
-                </span>
-                {featuredMapsUrl && (
-                  <a
-                    href={featuredMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300"
-                  >
-                    <Navigation className="h-3 w-3" />
-                    Cómo llegar (GPS)
-                  </a>
-                )}
-              </div>
+              <span className="text-[11px] text-slate-400">
+                Marcadores y tarjetas sincronizados en tiempo real
+              </span>
             </div>
-
-            <div className="grid grid-cols-11 items-center gap-2 text-center py-1">
-              <div className="col-span-4 text-left">
-                <h3 className="text-sm sm:text-base font-black text-white">
-                  {featuredMatch.localTeamNombre}
-                </h3>
-                <div className="mt-1 flex gap-1.5 text-[10px]">
-                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
-                    🟨 {featuredMatch.amarillasLocal}
-                  </span>
-                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
-                    🟥 {featuredMatch.rojasLocal}
-                  </span>
-                </div>
-              </div>
-
-              <div className="col-span-3 flex items-center justify-center gap-2">
-                <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-slate-950 font-mono text-2xl font-black text-emerald-400">
-                  {featuredMatch.golesLocal}
-                </span>
-                <span className="text-xs font-black text-slate-500">VS</span>
-                <span className="flex h-12 w-11 items-center justify-center rounded-xl border border-sky-500/40 bg-slate-950 font-mono text-2xl font-black text-sky-400">
-                  {featuredMatch.golesVisitante}
-                </span>
-              </div>
-
-              <div className="col-span-4 text-right">
-                <h3 className="text-sm sm:text-base font-black text-white">
-                  {featuredMatch.visitorTeamNombre}
-                </h3>
-                <div className="mt-1 flex justify-end gap-1.5 text-[10px]">
-                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-300">
-                    🟨 {featuredMatch.amarillasVisitante}
-                  </span>
-                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-300">
-                    🟥 {featuredMatch.rojasVisitante}
-                  </span>
-                </div>
-              </div>
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+              {liveMatches.map(renderMatchCard)}
             </div>
-
-            {featuredMatch.actaFirmada && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                Acta Arbitral y Veeduría Firmada Digitalmente
-              </div>
-            )}
           </div>
+        ) : liveMatches.length === 1 ? (
+          renderMatchCard(liveMatches[0])
+        ) : fallbackMatch ? (
+          renderMatchCard(fallbackMatch)
         ) : (
           <div className="rounded-xl border border-slate-800 bg-slate-950 p-6 text-center text-xs text-slate-400">
             No hay partidos programados todavía en esta categoría.
@@ -415,15 +687,37 @@ export const PublicBoardModule: React.FC = () => {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {publicBoard.programacion.map((m) => {
                 const maps = getMapsLink(m.venueMapsUrl, m.venueLat, m.venueLng);
+                const isLive = m.estado === 'EN_JUEGO' || m.estado === 'ENTRETIEMPO';
+                const isHighlighted = highlightedMatch?.matchId === m.matchId;
                 return (
                   <div
                     key={m.matchId}
-                    className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs flex items-center justify-between gap-2"
+                    className={`rounded-xl border p-3 text-xs flex items-center justify-between gap-2 transition-all duration-300 ${
+                      isHighlighted
+                        ? `${highlightedMatch.className} ${
+                            isLive ? 'bg-emerald-950/30' : 'bg-slate-900/70'
+                          }`
+                        : isLive
+                        ? 'border-emerald-500/40 bg-emerald-950/30'
+                        : 'border-slate-800 bg-slate-900/70'
+                    }`}
                   >
-                    <div>
-                      <p className="font-bold text-white">
-                        {m.localTeamNombre} vs {m.visitorTeamNombre}
-                      </p>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-white">
+                          {m.localTeamNombre} vs {m.visitorTeamNombre}
+                        </p>
+                        {m.estado !== 'PROGRAMADO' && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-black text-emerald-400">
+                            {m.golesLocal} - {m.golesVisitante}
+                          </span>
+                        )}
+                        {isLive && (
+                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-black text-emerald-300">
+                            EN VIVO
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-slate-400">
                         {m.fechaTorneo} · {m.venueNombre} · {m.estado}
                       </p>

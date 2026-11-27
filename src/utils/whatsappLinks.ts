@@ -1,7 +1,7 @@
 import { env } from '../config/env';
 
 export function buildWhatsAppUrl(text: string): string {
-  const phone = env.whatsappBotPhone || '573000000000';
+  const phone = env.whatsappBotPhone || '573206510835';
   return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
 }
 

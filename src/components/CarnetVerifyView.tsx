@@ -131,13 +131,33 @@ export const CarnetVerifyView: React.FC<CarnetVerifyViewProps> = ({
 
               {/* Public non-sensitive sports metadata ONLY */}
               {data.validSignature && (
-                <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4 space-y-2.5 text-sm">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span className="text-xs text-slate-400">Deportista</span>
-                    <span className="font-black text-white flex items-center gap-1">
-                      {data.nombres} {data.apellidos}
-                      <BadgeCheck className="h-4 w-4 text-emerald-400" />
-                    </span>
+                <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4 space-y-3 text-sm">
+                  <div className="flex items-center gap-3.5 border-b border-slate-800 pb-3">
+                    {data.fotoDataUrl ? (
+                      <img
+                        src={data.fotoDataUrl}
+                        alt={`${data.nombres || ''} ${data.apellidos || ''}`}
+                        className="h-20 w-20 shrink-0 rounded-2xl object-cover border-2 border-[#EFC526]/70"
+                      />
+                    ) : (
+                      <div className="imer-solid-dark flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EFC526]/70 bg-gradient-to-br from-[#16325C] to-[#0E2A47] font-black text-2xl text-white">
+                        {`${(data.nombres || '?')[0] || ''}${
+                          (data.apellidos || '')[0] || ''
+                        }`.toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[11px] text-slate-400 block">Deportista</span>
+                      <span className="font-black text-white flex items-center gap-1.5">
+                        <span className="truncate">
+                          {data.nombres} {data.apellidos}
+                        </span>
+                        <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                      </span>
+                      <span className="text-xs font-bold text-[#EFC526] block mt-0.5">
+                        {data.club} • Dorsal #{data.dorsal}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-slate-400">Club</span>

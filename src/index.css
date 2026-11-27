@@ -341,11 +341,72 @@
   border-color: #cbd5e1 !important;
 }
 
+.theme-imer select option,
+.theme-imer select optgroup,
+.theme-imer .imer-solid-dark select option,
+.theme-imer .imer-solid-dark select optgroup {
+  background-color: #ffffff !important;
+  color: #0e2a47 !important;
+}
+
 /* Soften shadows in IMER Institutional mode */
 .theme-imer .shadow-2xl,
 .theme-imer .shadow-xl,
 .theme-imer .shadow-lg {
   box-shadow: 0 2px 10px rgba(14, 42, 71, 0.06) !important;
+}
+
+/* Pronounced pop-up highlight for match cards receiving a live event */
+@keyframes matchCardPop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  55% {
+    transform: translateY(-6px) scale(1.024);
+  }
+  100% {
+    transform: translateY(-4px) scale(1.018);
+  }
+}
+
+.match-event-popup {
+  position: relative;
+  z-index: 20;
+  transform: translateY(-4px) scale(1.018);
+  animation: matchCardPop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  border-color: rgb(var(--match-glow-rgb)) !important;
+  box-shadow:
+    0 0 0 3px rgba(var(--match-glow-rgb), 0.28),
+    0 18px 36px -10px rgba(var(--match-glow-rgb), 0.45),
+    0 8px 18px -6px rgba(15, 23, 42, 0.22) !important;
+}
+
+.match-popup-gol {
+  --match-glow-rgb: 16, 185, 129;
+}
+
+.match-popup-amarilla {
+  --match-glow-rgb: 245, 158, 11;
+}
+
+.match-popup-roja {
+  --match-glow-rgb: 225, 29, 72;
+}
+
+.match-popup-sky {
+  --match-glow-rgb: 2, 132, 199;
+}
+
+.match-popup-indigo {
+  --match-glow-rgb: 79, 70, 229;
+}
+
+.match-popup-navy {
+  --match-glow-rgb: 22, 50, 92;
+}
+
+.match-popup-teal {
+  --match-glow-rgb: 13, 148, 136;
 }
 
 /* Custom subtle scrollbars */

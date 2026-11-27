@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { env, IMER_CATEGORIES } from '../config/env';
@@ -34,6 +35,9 @@ const STORAGE_KEY_THEME = 'rionegro_play_theme_v1';
 const STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v3';
 const LEGACY_STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v2';
 const STORAGE_KEY_CATEGORY = 'rionegro_play_selected_cat_v1';
+const LIVE_SYNC_CHANNEL_NAME = 'rionegro_play_live_sync_v1';
+const STORAGE_KEY_BOARD_PING = 'rionegro_play_board_sync_ping_v1';
+const LIVE_POLL_INTERVAL_MS = 2000;
 
 function buildEmptyBoard(categoriaId: string = env.defaultCategoria): BackendPublicBoard {
   return {
@@ -49,8 +53,126 @@ function buildEmptyBoard(categoriaId: string = env.defaultCategoria): BackendPub
   };
 }
 
+function getBoardContentSignature(board: BackendPublicBoard): string {
+  return JSON.stringify({
+    categoriaId: board.categoriaId,
+    partidosEnVivo: board.partidosEnVivo,
+    programacion: board.programacion,
+    tablaPosiciones: board.tablaPosiciones,
+    rankingFairPlay: board.rankingFairPlay,
+    tablaGoleadores: board.tablaGoleadores,
+    sancionesVigentes: board.sancionesVigentes,
+  });
+}
+
+function buildIncomingBoardFlash(
+  prev: BackendPublicBoard,
+  next: BackendPublicBoard
+): FlashNotification {
+  const prevById = new Map(prev.partidosEnVivo.map((m) => [m.matchId, m]));
+  for (const m of next.partidosEnVivo) {
+    const old = prevById.get(m.matchId);
+    const nextLen = m.eventosRecientes?.length ?? 0;
+    const prevLen = old?.eventosRecientes?.length ?? 0;
+    if (nextLen > prevLen && nextLen > 0) {
+      const ev = m.eventosRecientes[nextLen - 1];
+      return {
+        id: `live_${Date.now()}_${m.matchId}`,
+        matchId: m.matchId,
+        categoriaId: next.categoriaId,
+        tipo: ev.tipo,
+        titulo: `${ev.tipo} · ${ev.equipo}`,
+        subtitulo: `${ev.jugador || m.localTeamNombre} (Min ${ev.minuto}')`,
+        timestamp: Date.now(),
+      };
+    }
+    if (
+      !old ||
+      old.golesLocal !== m.golesLocal ||
+      old.golesVisitante !== m.golesVisitante ||
+      old.amarillasLocal !== m.amarillasLocal ||
+      old.amarillasVisitante !== m.amarillasVisitante ||
+      old.rojasLocal !== m.rojasLocal ||
+      old.rojasVisitante !== m.rojasVisitante ||
+      old.estado !== m.estado
+    ) {
+      return {
+        id: `live_${Date.now()}_${m.matchId}`,
+        matchId: m.matchId,
+        categoriaId: next.categoriaId,
+        tipo: 'LIVE_SCORE',
+        titulo: `${m.localTeamNombre} ${m.golesLocal} - ${m.golesVisitante} ${m.visitorTeamNombre}`,
+        subtitulo: `En vivo (${m.fechaTorneo || m.venueNombre}) • Tabla y Fair Play actualizados`,
+        timestamp: Date.now(),
+      };
+    }
+  }
+
+  const prevSchedById = new Map(prev.programacion.map((m) => [m.matchId, m]));
+  for (const m of next.programacion) {
+    const old = prevSchedById.get(m.matchId);
+    const nextLen = m.eventosRecientes?.length ?? 0;
+    const prevLen = old?.eventosRecientes?.length ?? 0;
+    if (
+      !old ||
+      old.estado !== m.estado ||
+      old.golesLocal !== m.golesLocal ||
+      old.golesVisitante !== m.golesVisitante ||
+      old.actaFirmada !== m.actaFirmada ||
+      nextLen > prevLen
+    ) {
+      return {
+        id: `live_${Date.now()}_${m.matchId}`,
+        matchId: m.matchId,
+        categoriaId: next.categoriaId,
+        tipo: m.estado === 'FINALIZADO' ? 'FIN_PARTIDO' : 'LIVE_SCORE',
+        titulo:
+          m.estado === 'FINALIZADO'
+            ? `PARTIDO FINALIZADO · ${m.localTeamNombre} ${m.golesLocal} - ${m.golesVisitante} ${m.visitorTeamNombre}`
+            : `${m.localTeamNombre} ${m.golesLocal} - ${m.golesVisitante} ${m.visitorTeamNombre}`,
+        subtitulo: `${m.fechaTorneo || m.venueNombre} • Tabla y Fair Play actualizados`,
+        timestamp: Date.now(),
+      };
+    }
+  }
+
+  return {
+    id: `live_${Date.now()}`,
+    categoriaId: next.categoriaId,
+    tipo: 'LIVE_BOARD',
+    titulo: 'TABLERO ACTUALIZADO EN VIVO',
+    subtitulo: 'Marcadores, tabla y Fair Play sincronizados',
+    timestamp: Date.now(),
+  };
+}
+
+function broadcastBoardSync(payload: {
+  categoriaId?: string;
+  board?: BackendPublicBoard;
+}): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(LIVE_SYNC_CHANNEL_NAME);
+      ch.postMessage({ type: 'BOARD_UPDATED', ...payload, ts: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // ignore BroadcastChannel failures
+  }
+  try {
+    localStorage.setItem(
+      STORAGE_KEY_BOARD_PING,
+      JSON.stringify({ categoriaId: payload.categoriaId || '', ts: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export interface FlashNotification {
   id: string;
+  matchId?: string;
+  categoriaId?: string;
   tipo: string;
   titulo: string;
   subtitulo: string;
@@ -195,6 +317,46 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return env.defaultCategoria;
   });
 
+  const lastBoardRef = useRef<BackendPublicBoard | null>(null);
+  const lastBoardSigRef = useRef<string>('');
+
+  const applyIncomingBoard = useCallback(
+    (
+      board: BackendPublicBoard,
+      latencyMs: number,
+      options?: { suppressFlash?: boolean }
+    ) => {
+      const nextSig = getBoardContentSignature(board);
+      if (latencyMs > 0) {
+        setLastSyncLatencyMs(latencyMs);
+      }
+
+      const prevBoard = lastBoardRef.current;
+      const sameCategory =
+        prevBoard !== null &&
+        prevBoard.categoriaId.toLowerCase() === board.categoriaId.toLowerCase();
+
+      if (sameCategory && lastBoardSigRef.current === nextSig) {
+        return;
+      }
+
+      if (
+        !options?.suppressFlash &&
+        sameCategory &&
+        lastBoardSigRef.current !== '' &&
+        lastBoardSigRef.current !== nextSig &&
+        prevBoard
+      ) {
+        setLastFlash(buildIncomingBoardFlash(prevBoard, board));
+      }
+
+      lastBoardRef.current = board;
+      lastBoardSigRef.current = nextSig;
+      setPublicBoard(board);
+    },
+    []
+  );
+
   const setSelectedCategoria = useCallback((cat: string) => {
     const clean = cat.trim() || env.defaultCategoria;
     setSelectedCategoriaState(clean);
@@ -203,6 +365,9 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {
       // ignore
     }
+    lastBoardRef.current = null;
+    lastBoardSigRef.current = '';
+    setLastFlash(null);
     setPublicBoard(buildEmptyBoard(clean));
   }, []);
 
@@ -277,9 +442,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         apiClient.listPublicTeams(),
       ]);
 
+      const latencyMs = Math.max(15, Math.round(performance.now() - t0));
+
       if (apiMatches.status === 'fulfilled') {
         setBackendConnected(true);
-        setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));
+        setLastSyncLatencyMs(latencyMs);
         setMatches(apiMatches.value);
         setSelectedMatchId((prev) =>
           apiMatches.value.length === 0
@@ -292,7 +459,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (boardRes.status === 'fulfilled') {
         setBackendConnected(true);
-        setPublicBoard(boardRes.value);
+        applyIncomingBoard(boardRes.value, latencyMs, { suppressFlash: true });
       }
 
       if (publicTeamsRes.status === 'fulfilled') {
@@ -343,7 +510,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             hashCriptograficoQR: p.carnetHash,
             fechaExpedicion: p.fechaExpedicionISO,
             vigencia: 'Piloto 2026',
-            fotoUrl: '',
+            fotoUrl: p.fotoDataUrl || '',
             acudiente: p.acudienteNombre,
             telefonoAcudiente: p.acudienteTelefono,
             golesTorneo: p.golesTorneo,
@@ -359,7 +526,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {
       // Keep current state gracefully if offline
     }
-  }, [selectedCategoria]);
+  }, [selectedCategoria, applyIncomingBoard]);
 
   useEffect(() => {
     void refreshPilotData();
@@ -371,16 +538,146 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       env.torneoId,
       selectedCategoria,
       (board, latencyMs) => {
+        if (board.categoriaId.toLowerCase() !== selectedCategoria.toLowerCase()) return;
         setFirestoreLive(true);
-        setLastSyncLatencyMs(latencyMs);
-        setPublicBoard(board);
+        applyIncomingBoard(board, latencyMs);
       },
       () => {
         setFirestoreLive(false);
       }
     );
     return unsubscribe;
-  }, [selectedCategoria]);
+  }, [selectedCategoria, applyIncomingBoard]);
+
+  // Cross-tab instant sync via BroadcastChannel + localStorage ping fallback
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+
+    const fetchLatestBoard = async () => {
+      if (isOffline) return;
+      try {
+        const t0 = performance.now();
+        const board = await apiClient.getPublicBoard(selectedCategoria);
+        if (board.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
+          setBackendConnected(true);
+          applyIncomingBoard(board, Math.max(15, Math.round(performance.now() - t0)));
+        }
+      } catch {
+        // ignore transient errors; polling will retry
+      }
+    };
+
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(LIVE_SYNC_CHANNEL_NAME);
+        channel.onmessage = (event: MessageEvent<{ type?: string; categoriaId?: string; board?: BackendPublicBoard }>) => {
+          const data = event.data;
+          if (!data || data.type !== 'BOARD_UPDATED') return;
+          if (
+            data.board &&
+            data.board.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
+          ) {
+            setBackendConnected(true);
+            applyIncomingBoard(data.board, 15);
+            return;
+          }
+          if (
+            !data.categoriaId ||
+            data.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
+          ) {
+            void fetchLatestBoard();
+          }
+        };
+      }
+    } catch {
+      channel = null;
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY_BOARD_PING || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as { categoriaId?: string };
+        if (
+          !parsed.categoriaId ||
+          parsed.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
+        ) {
+          void fetchLatestBoard();
+        }
+      } catch {
+        void fetchLatestBoard();
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [selectedCategoria, isOffline, applyIncomingBoard]);
+
+  // Real-time API polling fallback when Firestore client onSnapshot is not active
+  useEffect(() => {
+    if (firestoreLive || isOffline) return;
+
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void pollOnce();
+      }, LIVE_POLL_INTERVAL_MS);
+    };
+
+    const pollOnce = async () => {
+      if (cancelled) return;
+      if (document.visibilityState !== 'visible' || inFlight) {
+        scheduleNext();
+        return;
+      }
+      inFlight = true;
+      try {
+        const t0 = performance.now();
+        const board = await apiClient.getPublicBoard(selectedCategoria);
+        if (
+          !cancelled &&
+          board.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
+        ) {
+          setBackendConnected(true);
+          applyIncomingBoard(board, Math.max(15, Math.round(performance.now() - t0)));
+        }
+      } catch {
+        // Keep current state gracefully if backend is temporarily unreachable
+      } finally {
+        inFlight = false;
+        scheduleNext();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !cancelled) {
+        if (timer) clearTimeout(timer);
+        void pollOnce();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedCategoria, firestoreLive, isOffline, applyIncomingBoard]);
 
   // Real browser connectivity listeners
   useEffect(() => {
@@ -424,9 +721,11 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => clearInterval(interval);
   }, [clockRunning, activeMatch]);
 
+  const canReferee = authSession?.role === 'ARBITRO' || authSession?.role === 'ADMIN_IMER';
+
   const syncOfflineQueueNow = useCallback(async () => {
     if (isOffline || offlineQueue.length === 0) return;
-    if (!authSession) return;
+    if (!canReferee) return;
 
     setSyncStatus('SYNCING');
     const grouped = new Map<string, OfflineQueuedEvent[]>();
@@ -457,8 +756,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         events.forEach((e) => syncedIds.add(e.clientEventId));
         setMatches((prev) => prev.map((m) => (m.id === mId ? res.match : m)));
         if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
-          setPublicBoard(res.publicBoard);
+          applyIncomingBoard(res.publicBoard, Math.max(15, Math.round(performance.now() - t0)), {
+            suppressFlash: true,
+          });
         }
+        broadcastBoardSync({
+          categoriaId: res.publicBoard.categoriaId,
+          board: res.publicBoard,
+        });
       }
 
       setOfflineQueue((prev) => prev.filter((e) => !syncedIds.has(e.clientEventId)));
@@ -479,18 +784,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [
     isOffline,
     offlineQueue,
-    authSession,
+    canReferee,
     clockTime.minuto,
     clockTime.segundo,
     refreshPilotData,
     selectedCategoria,
+    applyIncomingBoard,
   ]);
 
   useEffect(() => {
-    if (!isOffline && offlineQueue.length > 0 && authSession) {
+    if (!isOffline && offlineQueue.length > 0 && canReferee) {
       void syncOfflineQueueNow();
     }
-  }, [isOffline, offlineQueue.length, authSession, syncOfflineQueueNow]);
+  }, [isOffline, offlineQueue.length, canReferee, syncOfflineQueueNow]);
 
   const registerMatchEvent = useCallback(
     async (params: {
@@ -572,7 +878,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         })
       );
 
-      if (isOffline || !authSession) {
+      if (isOffline || !canReferee) {
         setOfflineQueue((prev) => [...prev, queued]);
         return;
       }
@@ -596,15 +902,22 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
           ],
         });
+        const latencyMs = Math.max(15, Math.round(performance.now() - t0));
         setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? res.match : m)));
         if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
-          setPublicBoard(res.publicBoard);
+          applyIncomingBoard(res.publicBoard, latencyMs, { suppressFlash: true });
         }
+        broadcastBoardSync({
+          categoriaId: res.publicBoard.categoriaId,
+          board: res.publicBoard,
+        });
         setBackendConnected(true);
         setSyncStatus('IDLE');
-        setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));
+        setLastSyncLatencyMs(latencyMs);
         setLastFlash({
           id: `flash_${Date.now()}`,
+          matchId: activeMatch.id,
+          categoriaId: activeMatch.categoriaId,
           tipo: params.tipo,
           titulo: `${params.tipo} · ${equipoNombre}`,
           subtitulo: `${params.jugadorNombre} (Min ${queued.minuto}')`,
@@ -629,7 +942,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setOfflineQueue((prev) => [...prev, queued]);
       }
     },
-    [activeMatch, clockTime, isOffline, authSession, refreshPilotData, selectedCategoria]
+    [activeMatch, clockTime, isOffline, canReferee, refreshPilotData, selectedCategoria, applyIncomingBoard]
   );
 
   const closeAndSignActa = useCallback(
@@ -652,8 +965,21 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const updated = await apiClient.closeActa(activeMatch.id, payload);
       setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? updated : m)));
       await refreshPilotData();
+      const latestBoard = await apiClient.getPublicBoard(updated.categoriaId).catch(() => null);
+      if (
+        latestBoard &&
+        latestBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
+      ) {
+        applyIncomingBoard(latestBoard, 15, { suppressFlash: true });
+      }
+      broadcastBoardSync({
+        categoriaId: updated.categoriaId,
+        board: latestBoard || undefined,
+      });
       setLastFlash({
         id: `acta_${Date.now()}`,
+        matchId: activeMatch.id,
+        categoriaId: updated.categoriaId,
         tipo: 'FIN_PARTIDO',
         titulo: 'ACTA OFICIAL FIRMADA Y SELLADA (SHA-256)',
         subtitulo: `${updated.localTeamNombre} ${updated.golesLocal} - ${updated.golesVisitante} ${updated.visitorTeamNombre}`,
@@ -661,7 +987,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       return updated.acta;
     },
-    [activeMatch, refreshPilotData]
+    [activeMatch, refreshPilotData, selectedCategoria, applyIncomingBoard]
   );
 
   const addLocalCarnet = useCallback((carnet: PlayerCarnet) => {

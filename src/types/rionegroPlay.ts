@@ -9,7 +9,7 @@ export type EventType =
   | 'REPORTE_FAIR_PLAY';
 
 export type TeamSide = 'LOCAL' | 'VISITANTE';
-export type UserRole = 'ADMIN_IMER' | 'ARBITRO';
+export type UserRole = 'ADMIN_IMER' | 'OPERADOR' | 'ARBITRO';
 
 export type DemoTabId =
   | 'tablero-publico'
@@ -84,6 +84,7 @@ export interface BackendPlayer {
   tarjetasAmarillas: number;
   tarjetasRojas: number;
   fechaExpedicionISO: string;
+  fotoDataUrl?: string | null;
 }
 
 export interface UpdatePlayerPayload {
@@ -102,6 +103,7 @@ export interface UpdatePlayerPayload {
   acudienteTelefono?: string;
   estadoDeportivo?: 'HABILITADO' | 'SANCIONADO' | 'INHABILITADO';
   motivoEstado?: string;
+  fotoDataUrl?: string | null;
 }
 
 export interface BackendMatchEvent {
@@ -330,6 +332,7 @@ export interface ApproveInscriptionPayload {
   estadoAfiliacion: string;
   acudienteNombre: string;
   acudienteTelefono: string;
+  fotoDataUrl?: string | null;
 }
 
 export interface ApproveInscriptionResponse {
@@ -356,6 +359,7 @@ export interface CarnetVerifyResponse {
   dorsal: number;
   categoria: string | null;
   fechaExpedicion: string | null;
+  fotoDataUrl?: string | null;
 }
 
 export interface OfflineQueuedEvent {

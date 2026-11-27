@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Loader2, ShieldCheck, UserCheck, X } from 'lucide-react';
+import { ClipboardCheck, KeyRound, Loader2, ShieldCheck, UserCheck, X } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
 import { UserRole } from '../types/rionegroPlay';
 
@@ -55,11 +55,23 @@ export const RoleLoginModal: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setRole('OPERADOR')}
+              className={`rounded-xl border px-2.5 py-2.5 text-[11px] font-extrabold transition cursor-pointer ${
+                role === 'OPERADOR'
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-400'
+              }`}
+            >
+              <ClipboardCheck className="h-4 w-4 mx-auto mb-1" />
+              Operador Inscripción
+            </button>
             <button
               type="button"
               onClick={() => setRole('ARBITRO')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-extrabold transition cursor-pointer ${
+              className={`rounded-xl border px-2.5 py-2.5 text-[11px] font-extrabold transition cursor-pointer ${
                 role === 'ARBITRO'
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                   : 'border-slate-700 bg-slate-950 text-slate-400'
@@ -71,7 +83,7 @@ export const RoleLoginModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setRole('ADMIN_IMER')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-extrabold transition cursor-pointer ${
+              className={`rounded-xl border px-2.5 py-2.5 text-[11px] font-extrabold transition cursor-pointer ${
                 role === 'ADMIN_IMER'
                   ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                   : 'border-slate-700 bg-slate-950 text-slate-400'
@@ -90,7 +102,13 @@ export const RoleLoginModal: React.FC = () => {
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder={role === 'ADMIN_IMER' ? 'Coordinador Piloto IMER' : 'Juez Central'}
+              placeholder={
+                role === 'ADMIN_IMER'
+                  ? 'Coordinador Piloto IMER'
+                  : role === 'OPERADOR'
+                  ? 'Operador de Matrículas'
+                  : 'Juez Central'
+              }
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-400"
             />
           </div>
@@ -119,7 +137,8 @@ export const RoleLoginModal: React.FC = () => {
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            Ingresar como {role === 'ADMIN_IMER' ? 'Admin Piloto' : 'Árbitro'}
+            Ingresar como{' '}
+            {role === 'ADMIN_IMER' ? 'Admin Piloto' : role === 'OPERADOR' ? 'Operador' : 'Árbitro'}
           </button>
         </form>
       </div>

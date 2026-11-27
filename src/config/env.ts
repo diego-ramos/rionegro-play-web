@@ -69,7 +69,7 @@ export const env = {
   apiBaseUrl,
   torneoId: (rawEnv.VITE_TORNEO_ID || 'imer_2026_piloto').trim(),
   defaultCategoria: (rawEnv.VITE_DEFAULT_CATEGORIA || 'Sub-12').trim(),
-  whatsappBotPhone: (rawEnv.VITE_WHATSAPP_BOT_PHONE || '573000000000').replace(/[^0-9]/g, ''),
+  whatsappBotPhone: (rawEnv.VITE_WHATSAPP_BOT_PHONE || '573206510835').replace(/[^0-9]/g, ''),
   brandAuthorizedImer: (rawEnv.VITE_BRAND_AUTHORIZED_IMER || 'false').toLowerCase() === 'true',
   googleMapsApiKey: (rawEnv.VITE_GOOGLE_MAPS_API_KEY || '').trim(),
   hasGoogleMapsApiKey: Boolean((rawEnv.VITE_GOOGLE_MAPS_API_KEY || '').trim()),

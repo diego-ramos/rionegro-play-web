@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  Camera,
   CheckCircle2,
   Crosshair,
   Download,
@@ -30,6 +31,7 @@ import {
   BackendVenue,
   UpdatePlayerPayload,
 } from '../types/rionegroPlay';
+import { compressPortraitPhoto } from '../utils/imageCompress';
 import {
   areSameCoordinates,
   buildGoogleMapsUrl,
@@ -101,7 +103,10 @@ export const AdminPanelModule: React.FC = () => {
   const [editPlayerAcudienteTelefono, setEditPlayerAcudienteTelefono] = useState('');
   const [editPlayerEstado, setEditPlayerEstado] = useState<'HABILITADO' | 'SANCIONADO' | 'INHABILITADO'>('HABILITADO');
   const [editPlayerMotivo, setEditPlayerMotivo] = useState('');
+  const [editPlayerFotoDataUrl, setEditPlayerFotoDataUrl] = useState('');
+  const [editPlayerFotoChanged, setEditPlayerFotoChanged] = useState(false);
   const [editPlayerError, setEditPlayerError] = useState<string | null>(null);
+  const editPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Match form
   const [matchCategoria, setMatchCategoria] = useState(selectedCategoria);
@@ -599,8 +604,26 @@ export const AdminPanelModule: React.FC = () => {
         : 'HABILITADO'
     );
     setEditPlayerMotivo(player.motivoEstado || '');
+    setEditPlayerFotoDataUrl(player.fotoDataUrl || '');
+    setEditPlayerFotoChanged(false);
+    if (editPhotoInputRef.current) editPhotoInputRef.current.value = '';
     setEditPlayerError(null);
     setConfirmDeletePlayerId(null);
+  };
+
+  const handleEditPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setEditPlayerError(null);
+    try {
+      const compressed = await compressPortraitPhoto(file);
+      setEditPlayerFotoDataUrl(compressed.dataUrl);
+      setEditPlayerFotoChanged(true);
+    } catch (err: unknown) {
+      setEditPlayerError(
+        err instanceof Error ? err.message : 'No se pudo procesar la fotografía del deportista.'
+      );
+    }
   };
 
   const handleSavePlayerEdit = async (e: React.FormEvent) => {
@@ -661,6 +684,7 @@ export const AdminPanelModule: React.FC = () => {
       acudienteTelefono: normalizedEditPhone,
       estadoDeportivo: editPlayerEstado,
       motivoEstado: editPlayerMotivo.trim(),
+      ...(editPlayerFotoChanged ? { fotoDataUrl: editPlayerFotoDataUrl } : {}),
     };
 
     setErrorMsg(null);
@@ -1330,7 +1354,18 @@ export const AdminPanelModule: React.FC = () => {
                         key={p.id}
                         className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs space-y-2.5"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          {p.fotoDataUrl ? (
+                            <img
+                              src={p.fotoDataUrl}
+                              alt={`${p.nombres} ${p.apellidos}`}
+                              className="h-10 w-10 shrink-0 rounded-xl object-cover border border-[#EFC526]/60"
+                            />
+                          ) : (
+                            <div className="imer-solid-dark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-[#16325C] text-xs font-black text-white">
+                              {`${(p.nombres || '?')[0] || ''}${(p.apellidos || '')[0] || ''}`.toUpperCase()}
+                            </div>
+                          )}
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-black text-white">
@@ -1733,6 +1768,63 @@ export const AdminPanelModule: React.FC = () => {
                   <span>{editPlayerError}</span>
                 </div>
               )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+                <input
+                  ref={editPhotoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={handleEditPhotoChange}
+                />
+                <div className="flex items-center gap-3 min-w-0">
+                  {editPlayerFotoDataUrl ? (
+                    <img
+                      src={editPlayerFotoDataUrl}
+                      alt={`${editPlayerNombres} ${editPlayerApellidos}`}
+                      className="h-16 w-16 shrink-0 rounded-2xl object-cover border-2 border-[#EFC526]/70"
+                    />
+                  ) : (
+                    <div className="imer-solid-dark flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-slate-700 bg-[#16325C] text-lg font-black text-white">
+                      {`${(editPlayerNombres || '?')[0] || ''}${
+                        (editPlayerApellidos || '')[0] || ''
+                      }`.toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white">Fotografía del Carné QR</p>
+                    <p className="text-[11px] text-slate-400">
+                      {editPlayerFotoDataUrl
+                        ? 'Foto retrato activa en el carné'
+                        : 'Sin fotografía (se muestran iniciales)'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => editPhotoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-[#EFC526] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-[#EFC526]" />
+                    Subir / Cambiar foto
+                  </button>
+                  {editPlayerFotoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditPlayerFotoDataUrl('');
+                        setEditPlayerFotoChanged(true);
+                        if (editPhotoInputRef.current) editPhotoInputRef.current.value = '';
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Quitar foto
+                    </button>
+                  )}
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

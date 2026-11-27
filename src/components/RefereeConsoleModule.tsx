@@ -52,6 +52,8 @@ export const RefereeConsoleModule: React.FC = () => {
     [rosterPlayers, players]
   );
 
+  const canReferee = authSession?.role === 'ARBITRO' || authSession?.role === 'ADMIN_IMER';
+
   const localPlayers = useMemo(
     () =>
       activeMatch
@@ -168,12 +170,15 @@ export const RefereeConsoleModule: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {!authSession && (
+      {!canReferee && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-950/35 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-amber-100">
             <Lock className="h-5 w-5 text-amber-400 shrink-0" />
             <span>
-              <strong>Autenticación Arbitral requerida:</strong> ingresa con el PIN de Árbitro para sincronizar goles, tarjetas y actas con el servidor. Mientras tanto, los eventos quedan en cola local.
+              <strong>Autenticación Arbitral requerida:</strong>{' '}
+              {authSession
+                ? `tu sesión actual (${authSession.role}) es de solo lectura en cancha. Ingresa con el PIN de Árbitro o ADMIN_IMER para sincronizar goles, tarjetas y actas.`
+                : 'ingresa con el PIN de Árbitro para sincronizar goles, tarjetas y actas con el servidor. Mientras tanto, los eventos quedan en cola local.'}
             </span>
           </div>
           <button
@@ -259,7 +264,15 @@ export const RefereeConsoleModule: React.FC = () => {
                 className="w-full rounded-xl border border-white/20 bg-black/30 px-3 py-1.5 text-xs font-bold text-white"
               >
                 {matches.map((m) => (
-                  <option key={m.id} value={m.id} className="bg-slate-900">
+                  <option
+                    key={m.id}
+                    value={m.id}
+                    className={
+                      themeMode === 'imer-institucional'
+                        ? 'bg-white text-[#0e2a47]'
+                        : 'bg-slate-900 text-white'
+                    }
+                  >
                     [{m.categoriaId}] {m.localTeamNombre} vs {m.visitorTeamNombre} ({m.estado})
                   </option>
                 ))}
@@ -444,7 +457,7 @@ export const RefereeConsoleModule: React.FC = () => {
 
             <button
               type="button"
-              disabled={!authSession}
+              disabled={!canReferee}
               onClick={() => setIsActaModalOpen(true)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#16325C] hover:bg-blue-900 disabled:opacity-50 px-4 py-3 text-xs font-black text-white cursor-pointer"
             >

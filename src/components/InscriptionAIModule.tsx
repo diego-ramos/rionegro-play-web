@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Camera,
   CheckCircle2,
   FileCheck2,
   FileText,
+  KeyRound,
   Loader2,
+  Lock,
   MessageCircle,
   QrCode,
   Settings,
@@ -13,6 +16,7 @@ import {
   ShieldCheck,
   Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { PLAYER_POSITIONS } from '../config/env';
 import { useTournament } from '../context/TournamentContext';
@@ -23,6 +27,7 @@ import {
   PlayerCarnet,
   ValidateInscriptionResponse,
 } from '../types/rionegroPlay';
+import { compressPortraitPhoto } from '../utils/imageCompress';
 import { whatsappPresetLinks } from '../utils/whatsappLinks';
 
 interface UploadedDocSlot {
@@ -35,6 +40,8 @@ interface UploadedDocSlot {
 
 export const InscriptionAIModule: React.FC = () => {
   const {
+    authSession,
+    openLoginModal,
     teams,
     players,
     rosterPlayers,
@@ -43,6 +50,9 @@ export const InscriptionAIModule: React.FC = () => {
     setActiveTab,
     openWhatsAppModal,
   } = useTournament();
+
+  const canInscribe = authSession?.role === 'OPERADOR' || authSession?.role === 'ADMIN_IMER';
+  const isAdmin = authSession?.role === 'ADMIN_IMER';
 
   const [acudienteNombre, setAcudienteNombre] = useState('');
   const [acudienteTelefono, setAcudienteTelefono] = useState('');
@@ -53,6 +63,8 @@ export const InscriptionAIModule: React.FC = () => {
 
   const [idDocSlot, setIdDocSlot] = useState<UploadedDocSlot | null>(null);
   const [epsDocSlot, setEpsDocSlot] = useState<UploadedDocSlot | null>(null);
+  const [portraitDataUrl, setPortraitDataUrl] = useState('');
+  const [portraitSizeKb, setPortraitSizeKb] = useState<number | null>(null);
 
   const [validating, setValidating] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -62,6 +74,7 @@ export const InscriptionAIModule: React.FC = () => {
 
   const idInputRef = useRef<HTMLInputElement | null>(null);
   const epsInputRef = useRef<HTMLInputElement | null>(null);
+  const portraitInputRef = useRef<HTMLInputElement | null>(null);
 
   const availablePlayers = useMemo(
     () => (players.length > 0 ? players : rosterPlayers),
@@ -139,6 +152,28 @@ export const InscriptionAIModule: React.FC = () => {
     const slot = await readFileAsSlot(file);
     if (target === 'IDENTITY') setIdDocSlot(slot);
     else setEpsDocSlot(slot);
+  };
+
+  const handlePortraitChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setApprovedResult(null);
+    try {
+      const compressed = await compressPortraitPhoto(file);
+      setPortraitDataUrl(compressed.dataUrl);
+      setPortraitSizeKb(compressed.sizeKb);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo procesar la fotografía del deportista.'
+      );
+    }
+  };
+
+  const handleClearPortrait = () => {
+    setPortraitDataUrl('');
+    setPortraitSizeKb(null);
+    if (portraitInputRef.current) portraitInputRef.current.value = '';
   };
 
   const handleValidate = async (e: React.FormEvent) => {
@@ -266,6 +301,7 @@ export const InscriptionAIModule: React.FC = () => {
         estadoAfiliacion: validationResult.estadoAfiliacion || 'ACTIVO',
         acudienteNombre: acudienteNombre.trim(),
         acudienteTelefono: normalizedPhone,
+        fotoDataUrl: portraitDataUrl || undefined,
       });
 
       setApprovedResult(approved);
@@ -290,7 +326,7 @@ export const InscriptionAIModule: React.FC = () => {
         hashCriptograficoQR: approved.carnetHash,
         fechaExpedicion: new Date().toISOString(),
         vigencia: 'Piloto 2026',
-        fotoUrl: '',
+        fotoUrl: portraitDataUrl,
         acudiente: acudienteNombre.trim(),
         telefonoAcudiente: normalizedPhone,
         golesTorneo: 0,
@@ -305,6 +341,7 @@ export const InscriptionAIModule: React.FC = () => {
       setEpsDocSlot(null);
       if (idInputRef.current) idInputRef.current.value = '';
       if (epsInputRef.current) epsInputRef.current.value = '';
+      handleClearPortrait();
       await refreshPilotData();
     } catch (err: unknown) {
       setErrorMsg(
@@ -315,19 +352,64 @@ export const InscriptionAIModule: React.FC = () => {
     }
   };
 
+  if (!canInscribe) {
+    return (
+      <div className="mx-auto max-w-xl rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center space-y-4">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-500/15 border border-sky-500/40 text-sky-400">
+          <Lock className="h-7 w-7" />
+        </div>
+        <h2 className="text-xl font-black text-white">Inscripción Cero Papel con IA</h2>
+        <p className="text-sm text-slate-300">
+          {authSession ? (
+            <>
+              Tu sesión actual (<strong>{authSession.role}</strong>) no tiene permiso para matricular deportistas. Ingresa con rol <strong>OPERADOR</strong> o <strong>ADMIN_IMER</strong> para validar documentos y emitir carnés QR.
+            </>
+          ) : (
+            <>
+              Esta sección requiere rol <strong>OPERADOR</strong> o <strong>ADMIN_IMER</strong> para proteger la cuota de IA, validar documentos (TI / RC + EPS) y emitir carnés QR oficiales.
+            </>
+          )}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => openLoginModal('OPERADOR')}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#009FE3] hover:bg-sky-400 px-5 py-3 text-xs font-black text-slate-950 cursor-pointer"
+          >
+            <KeyRound className="h-4 w-4" />
+            Ingresar con PIN OPERADOR
+          </button>
+          <button
+            type="button"
+            onClick={() => openLoginModal('ADMIN_IMER')}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#16325C] hover:bg-blue-900 px-5 py-3 text-xs font-black text-white cursor-pointer"
+          >
+            <KeyRound className="h-4 w-4 text-[#EFC526]" />
+            Ingresar como ADMIN_IMER
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 p-5 shadow-xl">
-        <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/10 px-3 py-1 text-xs font-bold text-sky-300">
-          <Bot className="h-3.5 w-3.5" />
-          MÓDULO 1 • INSCRIPCIÓN CERO PAPEL CON IA (BACKEND SERVIDOR)
+      <div className="rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 p-5 shadow-xl flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/10 px-3 py-1 text-xs font-bold text-sky-300">
+            <Bot className="h-3.5 w-3.5" />
+            MÓDULO 1 • INSCRIPCIÓN CERO PAPEL CON IA (BACKEND SERVIDOR)
+          </div>
+          <h2 className="mt-2 text-xl sm:text-2xl font-black text-white">
+            Validación Documental TI / RC + EPS con Consentimiento Ley 1581
+          </h2>
+          <p className="mt-1 text-xs sm:text-sm text-slate-300">
+            Los PDFs e imágenes de identidad/EPS se envían cifrados vía HTTPS al backend del piloto y al lector privado Digzu sin almacenarse; opcionalmente puedes capturar la fotografía retrato del carné (depurable al finalizar el piloto).
+          </p>
         </div>
-        <h2 className="mt-2 text-xl sm:text-2xl font-black text-white">
-          Validación Documental TI / RC + EPS con Consentimiento Ley 1581
-        </h2>
-        <p className="mt-1 text-xs sm:text-sm text-slate-300">
-          Los archivos se envían cifrados vía HTTPS al backend del piloto y al lector privado Digzu sin almacenar fotografías ni PDFs originales de menores.
-        </p>
+        <span className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-[11px] font-black text-sky-300">
+          Rol {authSession?.role} • {authSession?.displayName}
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -373,15 +455,25 @@ export const InscriptionAIModule: React.FC = () => {
           {teams.length === 0 && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
               <span>
-                No hay equipos registrados aún. Crea los equipos en <strong>Panel Admin</strong> antes de inscribir deportistas.
+                {isAdmin ? (
+                  <>
+                    No hay equipos registrados aún. Crea los equipos en <strong>Panel Admin</strong> antes de inscribir deportistas.
+                  </>
+                ) : (
+                  <>
+                    No hay equipos registrados aún. Solicita al administrador (<strong>ADMIN_IMER</strong>) que cree los equipos antes de inscribir deportistas.
+                  </>
+                )}
               </span>
-              <button
-                type="button"
-                onClick={() => setActiveTab('admin')}
-                className="rounded-lg bg-[#16325C] px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
-              >
-                Ir a Panel Admin →
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('admin')}
+                  className="rounded-lg bg-[#16325C] px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
+                >
+                  Ir a Panel Admin →
+                </button>
+              )}
             </div>
           )}
 
@@ -493,6 +585,62 @@ export const InscriptionAIModule: React.FC = () => {
             </div>
           </div>
 
+          {/* Optional athlete portrait photo for QR Carnet */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5">
+            <input
+              ref={portraitInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handlePortraitChange}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {portraitDataUrl ? (
+                  <img
+                    src={portraitDataUrl}
+                    alt="Vista previa retrato del deportista"
+                    className="h-14 w-14 shrink-0 rounded-xl object-cover border-2 border-[#EFC526]/70"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-900 text-[#EFC526]">
+                    <Camera className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white">
+                    Fotografía del Deportista para Carné QR (Opcional)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {portraitDataUrl
+                      ? `Lista (${portraitSizeKb ?? 10} KB optimizada · no se envía a IA)`
+                      : 'Subir o tomar foto retrato (JPG/PNG — se comprime automáticamente)'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => portraitInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-[#EFC526] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#EFC526]" />
+                  {portraitDataUrl ? 'Cambiar' : 'Subir foto'}
+                </button>
+                {portraitDataUrl && (
+                  <button
+                    type="button"
+                    onClick={handleClearPortrait}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Quitar
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Mandatory Ley 1581 Checkbox */}
           <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300 cursor-pointer">
             <input
@@ -502,7 +650,7 @@ export const InscriptionAIModule: React.FC = () => {
               className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-emerald-500"
             />
             <span>
-              <strong>Autorización Ley 1581 de 2012 (Habeas Data):</strong> Como titular o padre/acudiente representante del menor, autorizo de manera libre y expresa el tratamiento de los datos suministrados exclusivamente para el piloto <strong>Rionegro Play</strong> (los datos personales serán depurados al finalizar el piloto conforme a la Cláusula 11ª).
+              <strong>Autorización Ley 1581 de 2012 (Habeas Data):</strong> Como titular o padre/acudiente representante del menor, autorizo de manera libre y expresa el tratamiento de los datos suministrados (incluyendo la fotografía opcional para el carné deportivo) exclusivamente para el piloto <strong>Rionegro Play</strong> (los datos personales serán depurados al finalizar el piloto conforme a la Cláusula 11ª).
             </span>
           </label>
 
@@ -574,30 +722,53 @@ export const InscriptionAIModule: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <div>
-                  <span className="text-slate-400 block">Deportista</span>
-                  <strong className="text-white">
-                    {validationResult.nombres} {validationResult.apellidos}
-                  </strong>
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
+                <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
+                  {portraitDataUrl ? (
+                    <img
+                      src={portraitDataUrl}
+                      alt={`${validationResult.nombres || ''} ${validationResult.apellidos || ''}`}
+                      className="h-14 w-14 shrink-0 rounded-xl object-cover border-2 border-[#EFC526]/70"
+                    />
+                  ) : (
+                    <div className="imer-solid-dark flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-[#16325C] text-base font-black text-white">
+                      {`${(validationResult.nombres || '?')[0] || ''}${
+                        (validationResult.apellidos || '')[0] || ''
+                      }`.toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 text-xs">
+                    <span className="text-slate-400 block">Deportista</span>
+                    <strong className="text-white block truncate">
+                      {validationResult.nombres} {validationResult.apellidos}
+                    </strong>
+                    {!portraitDataUrl && (
+                      <span className="text-[11px] text-slate-400">
+                        Sin fotografía adjunta (opcional para el carné QR)
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-400 block">Documento</span>
-                  <strong className="font-mono text-white">
-                    {validationResult.tipoDocumento} {validationResult.numeroDocumento}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block">Edad / Categoría IMER</span>
-                  <strong className="text-sky-300">
-                    {validationResult.edadCalculada} años → {validationResult.categoriaAsignada}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block">Seguridad Social (EPS)</span>
-                  <strong className="text-emerald-300">
-                    {validationResult.epsDetectada || 'No detectada'} ({validationResult.estadoAfiliacion})
-                  </strong>
+
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div>
+                    <span className="text-slate-400 block">Documento</span>
+                    <strong className="font-mono text-white">
+                      {validationResult.tipoDocumento} {validationResult.numeroDocumento}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Edad / Categoría IMER</span>
+                    <strong className="text-sky-300">
+                      {validationResult.edadCalculada} años → {validationResult.categoriaAsignada}
+                    </strong>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-slate-400 block">Seguridad Social (EPS)</span>
+                    <strong className="text-emerald-300">
+                      {validationResult.epsDetectada || 'No detectada'} ({validationResult.estadoAfiliacion})
+                    </strong>
+                  </div>
                 </div>
               </div>
 
@@ -620,17 +791,22 @@ export const InscriptionAIModule: React.FC = () => {
                           <strong>Inscripción bloqueada por validación de categoría IMER:</strong> el deportista tiene{' '}
                           <strong>{validationResult.edadCalculada} años</strong> (categoría{' '}
                           <strong>{validationResult.categoriaAsignada}</strong>), pero no existe ningún equipo registrado en categoría{' '}
-                          <strong>{validationResult.categoriaAsignada}</strong>. Crea primero un equipo en esa categoría desde Panel Admin.
+                          <strong>{validationResult.categoriaAsignada}</strong>.{' '}
+                          {isAdmin
+                            ? 'Crea primero un equipo en esa categoría desde Panel Admin.'
+                            : 'Solicita al administrador (ADMIN_IMER) que cree primero un equipo en esa categoría.'}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('admin')}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#16325C] hover:bg-blue-900 px-3 py-2 text-[11px] font-black text-white cursor-pointer"
-                      >
-                        <Settings className="h-3.5 w-3.5 text-[#EFC526]" />
-                        Ir a Panel Admin a crear equipo {validationResult.categoriaAsignada} →
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('admin')}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#16325C] hover:bg-blue-900 px-3 py-2 text-[11px] font-black text-white cursor-pointer"
+                        >
+                          <Settings className="h-3.5 w-3.5 text-[#EFC526]" />
+                          Ir a Panel Admin a crear equipo {validationResult.categoriaAsignada} →
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-3">
