@@ -26,11 +26,38 @@ import {
   UserRole,
   WhatsAppChannelModalState,
 } from '../types/rionegroPlay';
-import { apiClient, getStoredAuth } from '../services/apiClient';
-import { subscribePublicBoard } from '../services/firestoreClient';
+import {
+  ApiError,
+  apiClient,
+  getStoredAuth,
+  verifyOfflineLogin,
+} from '../services/apiClient';
+import { subscribeAllPublicBoards, subscribePublicBoard } from '../services/firestoreClient';
 import { sha256Hex } from '../utils/cryptoHash';
 
 const STORAGE_KEY_OFFLINE_QUEUE = 'rionegro_play_offline_queue_v2';
+const STORAGE_KEY_OFFLINE_PACK = 'rionegro_play_offline_pack_v1';
+
+interface OfflineMatchPack {
+  matches: BackendMatch[];
+  rosterPlayers: BackendRosterPlayer[];
+  downloadedAtISO: string | null;
+}
+
+function loadOfflinePack(): OfflineMatchPack {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_OFFLINE_PACK);
+    if (!raw) return { matches: [], rosterPlayers: [], downloadedAtISO: null };
+    const parsed = JSON.parse(raw) as Partial<OfflineMatchPack>;
+    return {
+      matches: Array.isArray(parsed.matches) ? parsed.matches : [],
+      rosterPlayers: Array.isArray(parsed.rosterPlayers) ? parsed.rosterPlayers : [],
+      downloadedAtISO: typeof parsed.downloadedAtISO === 'string' ? parsed.downloadedAtISO : null,
+    };
+  } catch {
+    return { matches: [], rosterPlayers: [], downloadedAtISO: null };
+  }
+}
 const STORAGE_KEY_THEME = 'rionegro_play_theme_v1';
 const STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v3';
 const LEGACY_STORAGE_KEY_CARNETS = 'rionegro_play_carnets_v2';
@@ -65,6 +92,8 @@ function getBoardContentSignature(board: BackendPublicBoard): string {
   });
 }
 
+const CONTROL_EVENT_TYPES = new Set<string>(['INICIO_TIEMPO', 'ENTRETIEMPO', 'FIN_PARTIDO']);
+
 function buildIncomingBoardFlash(
   prev: BackendPublicBoard,
   next: BackendPublicBoard
@@ -76,13 +105,18 @@ function buildIncomingBoardFlash(
     const prevLen = old?.eventosRecientes?.length ?? 0;
     if (nextLen > prevLen && nextLen > 0) {
       const ev = m.eventosRecientes[nextLen - 1];
+      const isControl = CONTROL_EVENT_TYPES.has(ev.tipo.trim().toUpperCase());
       return {
         id: `live_${Date.now()}_${m.matchId}`,
         matchId: m.matchId,
         categoriaId: next.categoriaId,
         tipo: ev.tipo,
-        titulo: `${ev.tipo} · ${ev.equipo}`,
-        subtitulo: `${ev.jugador || m.localTeamNombre} (Min ${ev.minuto}')`,
+        titulo: isControl
+          ? ev.tipo.replace(/_/g, ' ')
+          : `${ev.tipo} · ${ev.equipo}`,
+        subtitulo: isControl
+          ? `${m.localTeamNombre} vs ${m.visitorTeamNombre} (Min ${ev.minuto}')`
+          : `${ev.jugador || m.localTeamNombre} (Min ${ev.minuto}')`,
         timestamp: Date.now(),
       };
     }
@@ -169,6 +203,23 @@ function broadcastBoardSync(payload: {
   }
 }
 
+function computeMatchClockAnchor(match: BackendMatch): {
+  baseTotalSeconds: number;
+  anchorMs: number;
+} {
+  const baseTotalSeconds = match.minutoActual * 60 + match.segundoActual;
+  const lastEv =
+    match.eventos && match.eventos.length > 0
+      ? match.eventos[match.eventos.length - 1]
+      : null;
+  const evTs = lastEv?.serverTimestampISO || lastEv?.clientTimestampISO || '';
+  const parsedEvMs = evTs ? Date.parse(evTs) : NaN;
+  return {
+    baseTotalSeconds,
+    anchorMs: Number.isFinite(parsedEvMs) ? parsedEvMs : Date.now(),
+  };
+}
+
 export interface FlashNotification {
   id: string;
   matchId?: string;
@@ -176,6 +227,12 @@ export interface FlashNotification {
   tipo: string;
   titulo: string;
   subtitulo: string;
+  timestamp: number;
+}
+
+export interface CategoryEventPulse {
+  categoriaId: string;
+  tipo: string;
   timestamp: number;
 }
 
@@ -199,11 +256,19 @@ interface TournamentContextValue {
   syncStatus: 'IDLE' | 'SYNCING' | 'ERROR';
   lastSyncLatencyMs: number;
   lastFlash: FlashNotification | null;
+  categoryPulse: CategoryEventPulse | null;
   selectedCategoria: string;
   setSelectedCategoria: (cat: string) => void;
   availableCategories: string[];
   publicBoard: BackendPublicBoard;
   matches: BackendMatch[];
+  refereeMatches: BackendMatch[];
+  downloadedMatchIds: string[];
+  offlinePackRoster: BackendRosterPlayer[];
+  offlinePackDownloadedAtISO: string | null;
+  downloadMatchForOffline: (matchId: string) => Promise<void>;
+  removeOfflineMatch: (matchId: string) => void;
+  clearOfflineQueue: () => void;
   selectedMatchId: string;
   setSelectedMatchId: (id: string) => void;
   activeMatch: BackendMatch | null;
@@ -238,7 +303,9 @@ interface TournamentContextValue {
     comentarioDelegados: string;
     observacionesArbitro: string;
     firmaDataUrl: string;
+    firmaPlanilleroDataUrl: string;
     firmanteArbitro: string;
+    firmantePlanillero: string;
     firmanteDelegadoLocal: string;
     firmanteDelegadoVisitante: string;
   }) => Promise<BackendActaVeeduria | null>;
@@ -300,6 +367,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [syncStatus, setSyncStatus] = useState<'IDLE' | 'SYNCING' | 'ERROR'>('IDLE');
   const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState<number>(0);
   const [lastFlash, setLastFlash] = useState<FlashNotification | null>(null);
+  const [categoryPulse, setCategoryPulse] = useState<CategoryEventPulse | null>(null);
 
   const [selectedCategoria, setSelectedCategoriaState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -319,6 +387,31 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const lastBoardRef = useRef<BackendPublicBoard | null>(null);
   const lastBoardSigRef = useRef<string>('');
+  const categoryBoardsRef = useRef<Map<string, { sig: string; board: BackendPublicBoard }>>(
+    new Map()
+  );
+
+  const recordCategoryBoard = useCallback(
+    (board: BackendPublicBoard, emitPulse: boolean) => {
+      const key = board.categoriaId.trim().toLowerCase();
+      if (!key) return;
+      const nextSig = getBoardContentSignature(board);
+      const prevEntry = categoryBoardsRef.current.get(key);
+      if (prevEntry && prevEntry.sig === nextSig) {
+        return;
+      }
+      if (emitPulse && prevEntry) {
+        const flash = buildIncomingBoardFlash(prevEntry.board, board);
+        setCategoryPulse({
+          categoriaId: board.categoriaId,
+          tipo: flash.tipo,
+          timestamp: Date.now(),
+        });
+      }
+      categoryBoardsRef.current.set(key, { sig: nextSig, board });
+    },
+    []
+  );
 
   const applyIncomingBoard = useCallback(
     (
@@ -347,14 +440,21 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         lastBoardSigRef.current !== nextSig &&
         prevBoard
       ) {
-        setLastFlash(buildIncomingBoardFlash(prevBoard, board));
+        const flash = buildIncomingBoardFlash(prevBoard, board);
+        setLastFlash(flash);
+        setCategoryPulse({
+          categoriaId: board.categoriaId,
+          tipo: flash.tipo,
+          timestamp: Date.now(),
+        });
       }
 
+      recordCategoryBoard(board, false);
       lastBoardRef.current = board;
       lastBoardSigRef.current = nextSig;
       setPublicBoard(board);
     },
-    []
+    [recordCategoryBoard]
   );
 
   const setSelectedCategoria = useCallback((cat: string) => {
@@ -401,6 +501,8 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
+  const [offlinePack, setOfflinePack] = useState<OfflineMatchPack>(() => loadOfflinePack());
+
   const [clockRunning, setClockRunning] = useState<boolean>(false);
   const [clockTime, setClockTime] = useState<{ minuto: number; segundo: number }>({
     minuto: 0,
@@ -423,6 +525,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // ignore
     }
   }, [offlineQueue]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_OFFLINE_PACK, JSON.stringify(offlinePack));
+    } catch {
+      // ignore
+    }
+  }, [offlinePack]);
 
   useEffect(() => {
     try {
@@ -549,6 +659,18 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return unsubscribe;
   }, [selectedCategoria, applyIncomingBoard]);
 
+  // Listen to all categories in Firestore so inactive category pills pop on live events
+  useEffect(() => {
+    const unsubscribe = subscribeAllPublicBoards(
+      env.torneoId,
+      (board, isInitial) => {
+        setFirestoreLive(true);
+        recordCategoryBoard(board, !isInitial);
+      }
+    );
+    return unsubscribe;
+  }, [recordCategoryBoard]);
+
   // Cross-tab instant sync via BroadcastChannel + localStorage ping fallback
   useEffect(() => {
     let channel: BroadcastChannel | null = null;
@@ -573,12 +695,13 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         channel.onmessage = (event: MessageEvent<{ type?: string; categoriaId?: string; board?: BackendPublicBoard }>) => {
           const data = event.data;
           if (!data || data.type !== 'BOARD_UPDATED') return;
-          if (
-            data.board &&
-            data.board.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
-          ) {
+          if (data.board) {
             setBackendConnected(true);
-            applyIncomingBoard(data.board, 15);
+            if (data.board.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
+              applyIncomingBoard(data.board, 15);
+            } else {
+              recordCategoryBoard(data.board, true);
+            }
             return;
           }
           if (
@@ -586,6 +709,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             data.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()
           ) {
             void fetchLatestBoard();
+          } else {
+            setCategoryPulse({
+              categoriaId: data.categoriaId,
+              tipo: 'LIVE_BOARD',
+              timestamp: Date.now(),
+            });
           }
         };
       }
@@ -619,7 +748,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       }
     };
-  }, [selectedCategoria, isOffline, applyIncomingBoard]);
+  }, [selectedCategoria, isOffline, applyIncomingBoard, recordCategoryBoard]);
 
   // Real-time API polling fallback when Firestore client onSnapshot is not active
   useEffect(() => {
@@ -691,37 +820,173 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, []);
 
+  const refereeMatches = useMemo<BackendMatch[]>(() => {
+    return isOffline ? offlinePack.matches : matches;
+  }, [isOffline, offlinePack.matches, matches]);
+
+  const downloadedMatchIds = useMemo<string[]>(
+    () => offlinePack.matches.map((m) => m.id),
+    [offlinePack.matches]
+  );
+
   const activeMatch = useMemo<BackendMatch | null>(() => {
-    if (matches.length === 0) return null;
-    return matches.find((m) => m.id === selectedMatchId) || matches[0];
-  }, [matches, selectedMatchId]);
+    if (refereeMatches.length === 0) return null;
+    return refereeMatches.find((m) => m.id === selectedMatchId) || refereeMatches[0];
+  }, [refereeMatches, selectedMatchId]);
+
+  useEffect(() => {
+    if (refereeMatches.length === 0) return;
+    if (!refereeMatches.some((m) => m.id === selectedMatchId)) {
+      setSelectedMatchId(refereeMatches[0].id);
+    }
+  }, [refereeMatches, selectedMatchId]);
+
+  const clockAnchorRef = useRef<{
+    matchId: string;
+    baseTotalSeconds: number;
+    anchorMs: number;
+  } | null>(null);
+  const lastClockMatchIdRef = useRef<string>('');
 
   useEffect(() => {
     if (!activeMatch) {
+      lastClockMatchIdRef.current = '';
+      clockAnchorRef.current = null;
+      setClockRunning(false);
       setClockTime({ minuto: 0, segundo: 0 });
       return;
     }
+    lastClockMatchIdRef.current = activeMatch.id;
+    if (activeMatch.estado === 'EN_JUEGO') {
+      const anchor = computeMatchClockAnchor(activeMatch);
+      clockAnchorRef.current = { matchId: activeMatch.id, ...anchor };
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - anchor.anchorMs) / 1000));
+      const totalSec = anchor.baseTotalSeconds + elapsedSec;
+      setClockTime({
+        minuto: Math.floor(totalSec / 60),
+        segundo: totalSec % 60,
+      });
+      setClockRunning(true);
+      return;
+    }
+    clockAnchorRef.current = null;
+    setClockRunning(false);
     setClockTime({
       minuto: activeMatch.minutoActual,
       segundo: activeMatch.segundoActual,
     });
-  }, [activeMatch?.id]);
+  }, [activeMatch?.id, activeMatch?.estado]);
 
   useEffect(() => {
-    if (!clockRunning || !activeMatch || activeMatch.estado === 'FINALIZADO') return;
-    const interval = setInterval(() => {
-      setClockTime((prev) => {
-        const nextSec = prev.segundo + 1;
-        if (nextSec >= 60) {
-          return { minuto: prev.minuto + 1, segundo: 0 };
-        }
-        return { minuto: prev.minuto, segundo: nextSec };
+    if (!clockRunning || !activeMatch || activeMatch.estado !== 'EN_JUEGO') {
+      if (!clockRunning) {
+        clockAnchorRef.current = null;
+      }
+      return;
+    }
+
+    if (!clockAnchorRef.current || clockAnchorRef.current.matchId !== activeMatch.id) {
+      if (lastClockMatchIdRef.current === activeMatch.id) {
+        clockAnchorRef.current = {
+          matchId: activeMatch.id,
+          baseTotalSeconds: clockTime.minuto * 60 + clockTime.segundo,
+          anchorMs: Date.now(),
+        };
+      } else {
+        clockAnchorRef.current = {
+          matchId: activeMatch.id,
+          ...computeMatchClockAnchor(activeMatch),
+        };
+      }
+    }
+
+    const syncClock = () => {
+      const anchor = clockAnchorRef.current;
+      if (!anchor || anchor.matchId !== activeMatch.id) return;
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - anchor.anchorMs) / 1000));
+      const totalSec = anchor.baseTotalSeconds + elapsedSec;
+      setClockTime({
+        minuto: Math.floor(totalSec / 60),
+        segundo: totalSec % 60,
       });
-    }, 1000);
+    };
+
+    syncClock();
+    const interval = setInterval(syncClock, 1000);
     return () => clearInterval(interval);
-  }, [clockRunning, activeMatch]);
+  }, [clockRunning, activeMatch?.id, activeMatch?.estado]);
 
   const canReferee = authSession?.role === 'ARBITRO' || authSession?.role === 'ADMIN_IMER';
+
+  const downloadMatchForOffline = useCallback(
+    async (matchId: string) => {
+      if (!canReferee) return;
+      let latestMatches = matches;
+      let latestRoster = rosterPlayers;
+      if (!isOffline) {
+        try {
+          const [mRes, rRes] = await Promise.all([
+            apiClient.listMatches(),
+            apiClient.listRefereePlayers(),
+          ]);
+          latestMatches = mRes;
+          latestRoster = rRes;
+          setMatches(mRes);
+          setRosterPlayers(rRes);
+        } catch {
+          // fallback to currently loaded state
+        }
+      }
+
+      const targetMatch = latestMatches.find((m) => m.id === matchId);
+      if (!targetMatch) return;
+
+      setOfflinePack((prev) => {
+        const nextMatches = [
+          ...prev.matches.filter((m) => m.id !== matchId),
+          targetMatch,
+        ];
+        const neededTeamIds = new Set<string>();
+        nextMatches.forEach((m) => {
+          neededTeamIds.add(m.localTeamId);
+          neededTeamIds.add(m.visitorTeamId);
+        });
+        const mergedRosterMap = new Map<string, BackendRosterPlayer>();
+        prev.rosterPlayers.forEach((p) => {
+          if (neededTeamIds.has(p.clubId)) mergedRosterMap.set(p.id, p);
+        });
+        latestRoster.forEach((p) => {
+          if (neededTeamIds.has(p.clubId)) mergedRosterMap.set(p.id, p);
+        });
+        return {
+          matches: nextMatches,
+          rosterPlayers: Array.from(mergedRosterMap.values()),
+          downloadedAtISO: new Date().toISOString(),
+        };
+      });
+    },
+    [canReferee, isOffline, matches, rosterPlayers]
+  );
+
+  const removeOfflineMatch = useCallback((matchId: string) => {
+    setOfflinePack((prev) => {
+      const nextMatches = prev.matches.filter((m) => m.id !== matchId);
+      const neededTeamIds = new Set<string>();
+      nextMatches.forEach((m) => {
+        neededTeamIds.add(m.localTeamId);
+        neededTeamIds.add(m.visitorTeamId);
+      });
+      return {
+        matches: nextMatches,
+        rosterPlayers: prev.rosterPlayers.filter((p) => neededTeamIds.has(p.clubId)),
+        downloadedAtISO: nextMatches.length > 0 ? prev.downloadedAtISO : null,
+      };
+    });
+  }, []);
+
+  const clearOfflineQueue = useCallback(() => {
+    setOfflineQueue([]);
+  }, []);
 
   const syncOfflineQueueNow = useCallback(async () => {
     if (isOffline || offlineQueue.length === 0) return;
@@ -755,6 +1020,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
         events.forEach((e) => syncedIds.add(e.clientEventId));
         setMatches((prev) => prev.map((m) => (m.id === mId ? res.match : m)));
+        setOfflinePack((prev) => ({
+          ...prev,
+          matches: prev.matches.map((m) => (m.id === mId ? res.match : m)),
+        }));
         if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
           applyIncomingBoard(res.publicBoard, Math.max(15, Math.round(performance.now() - t0)), {
             suppressFlash: true,
@@ -806,15 +1075,56 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       jugadorNombre: string;
       detalle?: string;
     }) => {
-      if (!activeMatch) return;
+      if (!activeMatch || !canReferee) return;
+      if (params.tipo === 'GOL' || params.tipo === 'AMARILLA' || params.tipo === 'ROJA') {
+        if (activeMatch.estado !== 'EN_JUEGO') return;
+        if (!params.jugadorId.trim()) return;
+      }
+
+      if (
+        params.tipo === 'INICIO_TIEMPO' &&
+        (activeMatch.estado === 'EN_JUEGO' || activeMatch.estado === 'FINALIZADO')
+      ) {
+        return;
+      }
+      if (params.tipo === 'ENTRETIEMPO' && activeMatch.estado !== 'EN_JUEGO') {
+        return;
+      }
+      if (
+        params.tipo === 'FIN_PARTIDO' &&
+        (activeMatch.estado === 'PROGRAMADO' || activeMatch.estado === 'FINALIZADO')
+      ) {
+        return;
+      }
+
+      if (params.tipo === 'INICIO_TIEMPO') {
+        clockAnchorRef.current = {
+          matchId: activeMatch.id,
+          baseTotalSeconds: activeMatch.minutoActual * 60 + activeMatch.segundoActual,
+          anchorMs: Date.now(),
+        };
+        setClockRunning(true);
+      } else if (params.tipo === 'ENTRETIEMPO' || params.tipo === 'FIN_PARTIDO') {
+        clockAnchorRef.current = null;
+        setClockRunning(false);
+      }
 
       const clientEventId =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const nowIso = new Date().toISOString();
-      const equipoNombre =
-        params.lado === 'LOCAL' ? activeMatch.localTeamNombre : activeMatch.visitorTeamNombre;
+      const isControlEvent = CONTROL_EVENT_TYPES.has(params.tipo);
+      const equipoNombre = isControlEvent
+        ? ''
+        : params.lado === 'LOCAL'
+        ? activeMatch.localTeamNombre
+        : activeMatch.visitorTeamNombre;
+      const resolvedJugadorId = isControlEvent ? '' : params.jugadorId;
+      const operatorName = authSession?.displayName?.trim() || 'Control de mesa';
+      const resolvedJugadorNombre = isControlEvent
+        ? operatorName
+        : params.jugadorNombre;
       const hashPreview = await sha256Hex(
         `${activeMatch.id}|${clientEventId}|${params.tipo}|${params.lado}|${nowIso}`
       );
@@ -826,59 +1136,66 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         segundo: clockTime.segundo,
         tipo: params.tipo,
         lado: params.lado,
-        jugadorId: params.jugadorId,
-        jugadorNombre: params.jugadorNombre,
+        jugadorId: resolvedJugadorId,
+        jugadorNombre: resolvedJugadorNombre,
         equipoNombre,
         detalle: params.detalle,
         clientTimestampISO: nowIso,
         hashPreview,
       };
 
-      // Optimistic local scoreboard update
-      setMatches((prev) =>
-        prev.map((m) => {
-          if (m.id !== activeMatch.id) return m;
-          const isLocal = params.lado === 'LOCAL';
-          return {
-            ...m,
-            estado:
-              params.tipo === 'INICIO_TIEMPO'
-                ? 'EN_JUEGO'
-                : params.tipo === 'ENTRETIEMPO'
-                ? 'ENTRETIEMPO'
-                : params.tipo === 'FIN_PARTIDO'
-                ? 'FINALIZADO'
-                : m.estado,
-            golesLocal: m.golesLocal + (params.tipo === 'GOL' && isLocal ? 1 : 0),
-            golesVisitante: m.golesVisitante + (params.tipo === 'GOL' && !isLocal ? 1 : 0),
-            amarillasLocal: m.amarillasLocal + (params.tipo === 'AMARILLA' && isLocal ? 1 : 0),
-            amarillasVisitante: m.amarillasVisitante + (params.tipo === 'AMARILLA' && !isLocal ? 1 : 0),
-            rojasLocal: m.rojasLocal + (params.tipo === 'ROJA' && isLocal ? 1 : 0),
-            rojasVisitante: m.rojasVisitante + (params.tipo === 'ROJA' && !isLocal ? 1 : 0),
-            eventos: [
-              ...m.eventos,
-              {
-                clientEventId,
-                minuto: queued.minuto,
-                segundo: queued.segundo,
-                tipo: params.tipo,
-                lado: params.lado,
-                jugadorId: params.jugadorId,
-                jugadorNombre: params.jugadorNombre,
-                dorsal: 0,
-                equipoId: isLocal ? m.localTeamId : m.visitorTeamId,
-                equipoNombre,
-                detalle: params.detalle,
-                clientTimestampISO: nowIso,
-                serverTimestampISO: nowIso,
-                hashCriptografico: hashPreview,
-              },
-            ],
-          };
-        })
-      );
+      // Optimistic local scoreboard update (online list + downloaded offline pack)
+      const applyOptimistic = (m: BackendMatch): BackendMatch => {
+        if (m.id !== activeMatch.id) return m;
+        const isLocal = params.lado === 'LOCAL';
+        return {
+          ...m,
+          estado:
+            params.tipo === 'INICIO_TIEMPO'
+              ? 'EN_JUEGO'
+              : params.tipo === 'ENTRETIEMPO'
+              ? 'ENTRETIEMPO'
+              : params.tipo === 'FIN_PARTIDO'
+              ? 'FINALIZADO'
+              : m.estado,
+          minutoActual: queued.minuto,
+          segundoActual: queued.segundo,
+          golesLocal: m.golesLocal + (params.tipo === 'GOL' && isLocal ? 1 : 0),
+          golesVisitante: m.golesVisitante + (params.tipo === 'GOL' && !isLocal ? 1 : 0),
+          amarillasLocal: m.amarillasLocal + (params.tipo === 'AMARILLA' && isLocal ? 1 : 0),
+          amarillasVisitante: m.amarillasVisitante + (params.tipo === 'AMARILLA' && !isLocal ? 1 : 0),
+          rojasLocal: m.rojasLocal + (params.tipo === 'ROJA' && isLocal ? 1 : 0),
+          rojasVisitante: m.rojasVisitante + (params.tipo === 'ROJA' && !isLocal ? 1 : 0),
+          eventos: [
+            ...m.eventos,
+            {
+              clientEventId,
+              minuto: queued.minuto,
+              segundo: queued.segundo,
+              tipo: params.tipo,
+              lado: params.lado,
+              jugadorId: resolvedJugadorId,
+              jugadorNombre: resolvedJugadorNombre,
+              dorsal: 0,
+              equipoId: isControlEvent ? '' : isLocal ? m.localTeamId : m.visitorTeamId,
+              equipoNombre,
+              detalle: params.detalle,
+              clientTimestampISO: nowIso,
+              serverTimestampISO: nowIso,
+              hashCriptografico: hashPreview,
+              registradoPor: operatorName,
+            },
+          ],
+        };
+      };
 
-      if (isOffline || !canReferee) {
+      setMatches((prev) => prev.map(applyOptimistic));
+      setOfflinePack((prev) => ({
+        ...prev,
+        matches: prev.matches.map(applyOptimistic),
+      }));
+
+      if (isOffline) {
         setOfflineQueue((prev) => [...prev, queued]);
         return;
       }
@@ -896,7 +1213,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               segundo: queued.segundo,
               tipo: params.tipo,
               lado: params.lado,
-              jugadorId: params.jugadorId,
+              jugadorId: resolvedJugadorId,
               detalle: params.detalle,
               clientTimestampISO: nowIso,
             },
@@ -904,6 +1221,10 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
         const latencyMs = Math.max(15, Math.round(performance.now() - t0));
         setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? res.match : m)));
+        setOfflinePack((prev) => ({
+          ...prev,
+          matches: prev.matches.map((m) => (m.id === activeMatch.id ? res.match : m)),
+        }));
         if (res.publicBoard.categoriaId.toLowerCase() === selectedCategoria.toLowerCase()) {
           applyIncomingBoard(res.publicBoard, latencyMs, { suppressFlash: true });
         }
@@ -919,8 +1240,17 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           matchId: activeMatch.id,
           categoriaId: activeMatch.categoriaId,
           tipo: params.tipo,
-          titulo: `${params.tipo} · ${equipoNombre}`,
-          subtitulo: `${params.jugadorNombre} (Min ${queued.minuto}')`,
+          titulo: isControlEvent
+            ? params.tipo.replace(/_/g, ' ')
+            : `${params.tipo} · ${equipoNombre}`,
+          subtitulo: isControlEvent
+            ? `${activeMatch.localTeamNombre} vs ${activeMatch.visitorTeamNombre} (Min ${queued.minuto}')`
+            : `${resolvedJugadorNombre} (Min ${queued.minuto}')`,
+          timestamp: Date.now(),
+        });
+        setCategoryPulse({
+          categoriaId: activeMatch.categoriaId,
+          tipo: params.tipo,
           timestamp: Date.now(),
         });
         if (params.tipo === 'ROJA' && params.jugadorId) {
@@ -942,7 +1272,7 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setOfflineQueue((prev) => [...prev, queued]);
       }
     },
-    [activeMatch, clockTime, isOffline, canReferee, refreshPilotData, selectedCategoria, applyIncomingBoard]
+    [activeMatch, authSession?.displayName, clockTime, isOffline, canReferee, refreshPilotData, selectedCategoria, applyIncomingBoard]
   );
 
   const closeAndSignActa = useCallback(
@@ -957,13 +1287,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       comentarioDelegados: string;
       observacionesArbitro: string;
       firmaDataUrl: string;
+      firmaPlanilleroDataUrl: string;
       firmanteArbitro: string;
+      firmantePlanillero: string;
       firmanteDelegadoLocal: string;
       firmanteDelegadoVisitante: string;
     }) => {
-      if (!activeMatch) return null;
+      if (!activeMatch || !canReferee || activeMatch.acta?.firmada) return null;
       const updated = await apiClient.closeActa(activeMatch.id, payload);
       setMatches((prev) => prev.map((m) => (m.id === activeMatch.id ? updated : m)));
+      setOfflinePack((prev) => ({
+        ...prev,
+        matches: prev.matches.map((m) => (m.id === activeMatch.id ? updated : m)),
+      }));
       await refreshPilotData();
       const latestBoard = await apiClient.getPublicBoard(updated.categoriaId).catch(() => null);
       if (
@@ -985,9 +1321,14 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         subtitulo: `${updated.localTeamNombre} ${updated.golesLocal} - ${updated.golesVisitante} ${updated.visitorTeamNombre}`,
         timestamp: Date.now(),
       });
+      setCategoryPulse({
+        categoriaId: updated.categoriaId,
+        tipo: 'FIN_PARTIDO',
+        timestamp: Date.now(),
+      });
       return updated.acta;
     },
-    [activeMatch, refreshPilotData, selectedCategoria, applyIncomingBoard]
+    [activeMatch, canReferee, refreshPilotData, selectedCategoria, applyIncomingBoard]
   );
 
   const addLocalCarnet = useCallback((carnet: PlayerCarnet) => {
@@ -995,11 +1336,30 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setSelectedCarnetId(carnet.id);
   }, []);
 
-  const loginWithPin = useCallback(async (pin: string, role: UserRole, displayName?: string) => {
-    const session = await apiClient.login(pin, role, displayName);
-    setAuthSession(session);
-    setLoginModalRole(null);
-  }, []);
+  const loginWithPin = useCallback(
+    async (pin: string, role: UserRole, displayName?: string) => {
+      if (isOffline) {
+        const offlineSession = await verifyOfflineLogin(pin, role, displayName);
+        setAuthSession(offlineSession);
+        setLoginModalRole(null);
+        return;
+      }
+      try {
+        const session = await apiClient.login(pin, role, displayName);
+        setAuthSession(session);
+        setLoginModalRole(null);
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.status === 0) {
+          const offlineSession = await verifyOfflineLogin(pin, role, displayName);
+          setAuthSession(offlineSession);
+          setLoginModalRole(null);
+          return;
+        }
+        throw err;
+      }
+    },
+    [isOffline]
+  );
 
   const logout = useCallback(() => {
     apiClient.logout();
@@ -1049,11 +1409,19 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         syncStatus,
         lastSyncLatencyMs,
         lastFlash,
+        categoryPulse,
         selectedCategoria,
         setSelectedCategoria,
         availableCategories,
         publicBoard,
         matches,
+        refereeMatches,
+        downloadedMatchIds,
+        offlinePackRoster: offlinePack.rosterPlayers,
+        offlinePackDownloadedAtISO: offlinePack.downloadedAtISO,
+        downloadMatchForOffline,
+        removeOfflineMatch,
+        clearOfflineQueue,
         selectedMatchId,
         setSelectedMatchId,
         activeMatch,

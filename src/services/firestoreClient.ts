@@ -1,5 +1,5 @@
 import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
-import { Firestore, doc, getFirestore, onSnapshot } from 'firebase/firestore';
+import { Firestore, collection, doc, getFirestore, onSnapshot } from 'firebase/firestore';
 import { env } from '../config/env';
 import { BackendPublicBoard } from '../types/rionegroPlay';
 
@@ -43,6 +43,37 @@ export function subscribePublicBoard(
         }
       }
       onBoard(data, latencyMs);
+    },
+    (error) => {
+      onError?.(error);
+    }
+  );
+}
+
+export function subscribeAllPublicBoards(
+  torneoId: string,
+  onBoardChange: (board: BackendPublicBoard, isInitial: boolean) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const db = getFirestoreDb();
+  if (!db) {
+    return () => {};
+  }
+
+  let isInitial = true;
+  const colRef = collection(db, 'pilot_torneos', torneoId, 'public_boards');
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      for (const change of snapshot.docChanges()) {
+        if (change.type === 'added' || change.type === 'modified') {
+          const data = change.doc.data() as BackendPublicBoard;
+          if (data && data.categoriaId) {
+            onBoardChange(data, isInitial);
+          }
+        }
+      }
+      isInitial = false;
     },
     (error) => {
       onError?.(error);

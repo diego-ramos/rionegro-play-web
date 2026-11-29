@@ -21,6 +21,7 @@ import { TournamentProvider, useTournament } from './context/TournamentContext';
 import { AdminPanelModule } from './components/AdminPanelModule';
 import { CarnetQRModule } from './components/CarnetQRModule';
 import { CarnetVerifyView } from './components/CarnetVerifyView';
+import { ConsentSignView } from './components/ConsentSignView';
 import { InscriptionAIModule } from './components/InscriptionAIModule';
 import { PublicBoardModule } from './components/PublicBoardModule';
 import { RefereeConsoleModule } from './components/RefereeConsoleModule';
@@ -75,6 +76,31 @@ const RionegroPlayShell: React.FC = () => {
     return { carnetId: id, hash: params.get('h') || '' };
   });
 
+  const [signParams, setSignParams] = useState<{ sessionId: string; token: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('firmar');
+    if (!id) return null;
+    return { sessionId: id, token: params.get('t') || '' };
+  });
+
+  if (signParams) {
+    return (
+      <ConsentSignView
+        sessionId={signParams.sessionId}
+        token={signParams.token}
+        onExitToBoard={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('firmar');
+          url.searchParams.delete('t');
+          window.history.replaceState({}, '', url.toString());
+          setSignParams(null);
+          setActiveTab('tablero-publico');
+        }}
+      />
+    );
+  }
+
   if (verifyParams) {
     return (
       <CarnetVerifyView
@@ -98,7 +124,7 @@ const RionegroPlayShell: React.FC = () => {
     { id: 'tablero-publico', label: 'Tablero Público', icon: <Radio className="h-4 w-4" /> },
     { id: 'inscripcion-ia', label: 'Inscripción IA', icon: <Bot className="h-4 w-4" /> },
     { id: 'carnet-qr', label: 'Carné QR', icon: <QrCode className="h-4 w-4" /> },
-    { id: 'consola-arbitro', label: 'Consola Árbitro', icon: <Smartphone className="h-4 w-4" /> },
+    { id: 'consola-arbitro', label: 'Mesa de Control', icon: <Smartphone className="h-4 w-4" /> },
     { id: 'admin', label: 'Panel Admin', icon: <Settings className="h-4 w-4" /> },
   ];
 
@@ -214,7 +240,13 @@ const RionegroPlayShell: React.FC = () => {
               {authSession ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200">
                   <span>
-                    {authSession.displayName} ({authSession.role})
+                    {authSession.displayName} (
+                    {authSession.role === 'ARBITRO'
+                      ? 'Mesa / Planillero'
+                      : authSession.role === 'OPERADOR'
+                      ? 'Operador'
+                      : 'Admin IMER'}
+                    )
                   </span>
                   <button
                     type="button"

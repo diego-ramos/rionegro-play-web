@@ -3,8 +3,13 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Flame,
+  List,
   MapPin,
+  Maximize2,
   MessageCircle,
   Navigation,
   Radio,
@@ -12,16 +17,45 @@ import {
   ShieldCheck,
   Sparkles,
   Trophy,
+  X,
   Zap,
 } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
-import { BackendMatch, BackendPublicMatchSummary } from '../types/rionegroPlay';
+import {
+  BackendMatch,
+  BackendPublicMatchEvent,
+  BackendPublicMatchSummary,
+} from '../types/rionegroPlay';
 import { whatsappPresetLinks } from '../utils/whatsappLinks';
+
+function formatEventDisplayName(tipo: string): string {
+  switch (tipo.trim().toUpperCase()) {
+    case 'GOL':
+      return '⚽ GOL';
+    case 'AMARILLA':
+      return '🟨 AMARILLA';
+    case 'ROJA':
+      return '🟥 ROJA';
+    case 'INICIO_TIEMPO':
+      return '⏱️ INICIO TIEMPO';
+    case 'ENTRETIEMPO':
+      return '⏸️ ENTRETIEMPO';
+    case 'FIN_PARTIDO':
+      return '🏁 FIN PARTIDO';
+    case 'REPORTE_FAIR_PLAY':
+      return '🤝 FAIR PLAY';
+    default:
+      return tipo.replace(/_/g, ' ');
+  }
+}
+
+const CONTROL_EVENT_TYPES = new Set(['INICIO_TIEMPO', 'ENTRETIEMPO', 'FIN_PARTIDO']);
 
 interface EventVisualStyle {
   bannerClass: string;
   borderClass: string;
   cardHighlightClass: string;
+  pillPopupClass: string;
   labelClass: string;
 }
 
@@ -32,6 +66,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'bg-emerald-500 text-slate-950',
         borderClass: 'border-emerald-400 shadow-emerald-500/20',
         cardHighlightClass: 'match-event-popup match-popup-gol',
+        pillPopupClass: 'category-pill-popup match-popup-gol',
         labelClass: 'text-emerald-400',
       };
     case 'AMARILLA':
@@ -39,6 +74,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'bg-amber-400 text-slate-950',
         borderClass: 'border-amber-400 shadow-amber-400/25',
         cardHighlightClass: 'match-event-popup match-popup-amarilla',
+        pillPopupClass: 'category-pill-popup match-popup-amarilla',
         labelClass: 'text-amber-400',
       };
     case 'ROJA':
@@ -46,6 +82,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-rose-600 text-white',
         borderClass: 'border-rose-500 shadow-rose-500/25',
         cardHighlightClass: 'match-event-popup match-popup-roja',
+        pillPopupClass: 'category-pill-popup match-popup-roja',
         labelClass: 'text-rose-400',
       };
     case 'INICIO_TIEMPO':
@@ -53,6 +90,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-sky-600 text-white',
         borderClass: 'border-sky-400 shadow-sky-500/20',
         cardHighlightClass: 'match-event-popup match-popup-sky',
+        pillPopupClass: 'category-pill-popup match-popup-sky',
         labelClass: 'text-sky-400',
       };
     case 'ENTRETIEMPO':
@@ -60,6 +98,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-indigo-600 text-white',
         borderClass: 'border-indigo-400 shadow-indigo-500/20',
         cardHighlightClass: 'match-event-popup match-popup-indigo',
+        pillPopupClass: 'category-pill-popup match-popup-indigo',
         labelClass: 'text-sky-400',
       };
     case 'FIN_PARTIDO':
@@ -67,6 +106,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-[#16325C] text-white',
         borderClass: 'border-[#16325C] shadow-blue-900/25',
         cardHighlightClass: 'match-event-popup match-popup-navy',
+        pillPopupClass: 'category-pill-popup match-popup-navy',
         labelClass: 'text-sky-400',
       };
     case 'REPORTE_FAIR_PLAY':
@@ -74,6 +114,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-teal-600 text-white',
         borderClass: 'border-teal-400 shadow-teal-500/20',
         cardHighlightClass: 'match-event-popup match-popup-teal',
+        pillPopupClass: 'category-pill-popup match-popup-teal',
         labelClass: 'text-emerald-400',
       };
     default:
@@ -81,6 +122,7 @@ function getEventVisualStyle(tipo: string): EventVisualStyle {
         bannerClass: 'imer-solid-dark bg-sky-600 text-white',
         borderClass: 'border-sky-400 shadow-sky-500/20',
         cardHighlightClass: 'match-event-popup match-popup-sky',
+        pillPopupClass: 'category-pill-popup match-popup-sky',
         labelClass: 'text-sky-400',
       };
   }
@@ -158,6 +200,7 @@ export const PublicBoardModule: React.FC = () => {
     backendConnected,
     lastSyncLatencyMs,
     lastFlash,
+    categoryPulse,
     openWhatsAppModal,
   } = useTournament();
 
@@ -166,6 +209,16 @@ export const PublicBoardModule: React.FC = () => {
     matchId: string;
     className: string;
   } | null>(null);
+  const [pulsingCategory, setPulsingCategory] = useState<{
+    categoriaId: string;
+    className: string;
+  } | null>(null);
+  const [unreadCategories, setUnreadCategories] = useState<Set<string>>(() => new Set());
+  const [expandedMatchIds, setExpandedMatchIds] = useState<Set<string>>(() => new Set());
+  const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
+  const selectedCategoriaRef = useRef(selectedCategoria);
+  selectedCategoriaRef.current = selectedCategoria;
+  const lastHandledPulseTsRef = useRef<number>(0);
 
   const visibleFlash =
     lastFlash &&
@@ -193,6 +246,58 @@ export const PublicBoardModule: React.FC = () => {
     }, 2400);
     return () => clearTimeout(timer);
   }, [visibleFlash, selectedCategoria]);
+
+  useEffect(() => {
+    const key = selectedCategoria.toLowerCase();
+    setUnreadCategories((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    setPulsingCategory((prev) =>
+      prev && prev.categoriaId.toLowerCase() === key ? null : prev
+    );
+    setFocusedMatchId(null);
+    setExpandedMatchIds(new Set());
+  }, [selectedCategoria]);
+
+  useEffect(() => {
+    if (!focusedMatchId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFocusedMatchId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [focusedMatchId]);
+
+  useEffect(() => {
+    if (!categoryPulse || categoryPulse.timestamp <= lastHandledPulseTsRef.current) {
+      return;
+    }
+    lastHandledPulseTsRef.current = categoryPulse.timestamp;
+    const style = getEventVisualStyle(categoryPulse.tipo);
+    setPulsingCategory({
+      categoriaId: categoryPulse.categoriaId,
+      className: style.pillPopupClass,
+    });
+    if (
+      categoryPulse.categoriaId.toLowerCase() !==
+      selectedCategoriaRef.current.toLowerCase()
+    ) {
+      setUnreadCategories((prev) => {
+        const next = new Set(prev);
+        next.add(categoryPulse.categoriaId.toLowerCase());
+        return next;
+      });
+    }
+    const timer = setTimeout(() => {
+      setPulsingCategory(null);
+    }, 2400);
+    return () => clearTimeout(timer);
+  }, [categoryPulse]);
 
   const liveMatches = publicBoard.partidosEnVivo;
   const fallbackMatch = liveMatches.length === 0 ? publicBoard.programacion[0] || null : null;
@@ -240,16 +345,19 @@ export const PublicBoardModule: React.FC = () => {
     return null;
   };
 
-  const renderMatchCard = (match: BackendPublicMatchSummary) => {
-    const mapsUrl = getMapsLink(match.venueMapsUrl, match.venueLat, match.venueLng);
-    const isLive = match.estado === 'EN_JUEGO' || match.estado === 'ENTRETIEMPO';
-    const lastEvent =
-      match.eventosRecientes.length > 0
-        ? match.eventosRecientes[match.eventosRecientes.length - 1]
-        : null;
+  const toggleMatchExpanded = (matchId: string) => {
+    setExpandedMatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(matchId)) {
+        next.delete(matchId);
+      } else {
+        next.add(matchId);
+      }
+      return next;
+    });
+  };
 
-    const isHighlighted = highlightedMatch?.matchId === match.matchId;
-
+  const getMatchLiveClock = (match: BackendPublicMatchSummary) => {
     let displayMin = match.minutoActual;
     let displaySec = 0;
     if (match.estado === 'EN_JUEGO') {
@@ -268,6 +376,87 @@ export const PublicBoardModule: React.FC = () => {
       displayMin = Math.floor(totalSec / 60);
       displaySec = totalSec % 60;
     }
+    return { displayMin, displaySec };
+  };
+
+  const renderEventTimeline = (
+    events: BackendPublicMatchEvent[],
+    maxHeightClass = 'max-h-56'
+  ) => {
+    if (events.length === 0) {
+      return (
+        <p className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-3 text-center text-xs text-slate-400">
+          Sin eventos registrados aún en este partido.
+        </p>
+      );
+    }
+
+    const ordered = [...events].reverse();
+    return (
+      <div className={`${maxHeightClass} overflow-y-auto space-y-1.5 pr-1`}>
+        {ordered.map((ev, idx) => {
+          const style = getEventVisualStyle(ev.tipo);
+          const isControl = CONTROL_EVENT_TYPES.has(ev.tipo.trim().toUpperCase());
+          const timeLabel =
+            ev.segundo > 0
+              ? `${ev.minuto}:${String(ev.segundo).padStart(2, '0')}`
+              : `${ev.minuto}'`;
+          return (
+            <div
+              key={`${ev.minuto}-${ev.segundo}-${ev.tipo}-${idx}`}
+              className="flex items-start justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-xs"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-black tabular-nums text-slate-200">
+                    {timeLabel}
+                  </span>
+                  <strong className={`text-[11px] font-black ${style.labelClass}`}>
+                    {formatEventDisplayName(ev.tipo)}
+                  </strong>
+                </div>
+                {isControl ? (
+                  <p className="text-[11px] text-slate-300">Control de mesa</p>
+                ) : (
+                  <p className="text-[11px] text-slate-200">
+                    <span className="font-bold text-white">
+                      {ev.jugador || ev.equipo}
+                      {ev.dorsal > 0 ? ` #${ev.dorsal}` : ''}
+                    </span>
+                    {ev.equipo ? ` · ${ev.equipo}` : ''}
+                  </p>
+                )}
+                {ev.detalle && (
+                  <p className="text-[10px] text-slate-400">{ev.detalle}</p>
+                )}
+              </div>
+              <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                #{ordered.length - idx}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const focusedMatch = focusedMatchId
+    ? publicBoard.partidosEnVivo.find((m) => m.matchId === focusedMatchId) ||
+      publicBoard.programacion.find((m) => m.matchId === focusedMatchId) ||
+      null
+    : null;
+
+  const renderMatchCard = (match: BackendPublicMatchSummary) => {
+    const mapsUrl = getMapsLink(match.venueMapsUrl, match.venueLat, match.venueLng);
+    const isLive = match.estado === 'EN_JUEGO' || match.estado === 'ENTRETIEMPO';
+    const lastEvent =
+      match.eventosRecientes.length > 0
+        ? match.eventosRecientes[match.eventosRecientes.length - 1]
+        : null;
+
+    const isHighlighted = highlightedMatch?.matchId === match.matchId;
+    const isExpanded = expandedMatchIds.has(match.matchId);
+    const { displayMin, displaySec } = getMatchLiveClock(match);
 
     return (
       <div
@@ -299,7 +488,7 @@ export const PublicBoardModule: React.FC = () => {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
               <MapPin className="h-3.5 w-3.5 text-[#EFC526]" />
               {match.venueNombre}
@@ -315,6 +504,15 @@ export const PublicBoardModule: React.FC = () => {
                 Cómo llegar (GPS)
               </a>
             )}
+            <button
+              type="button"
+              onClick={() => setFocusedMatchId(match.matchId)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+              title="Abrir vista enfocada del partido con historial en vivo"
+            >
+              <Maximize2 className="h-3 w-3" />
+              Enfocar
+            </button>
           </div>
         </div>
 
@@ -358,18 +556,51 @@ export const PublicBoardModule: React.FC = () => {
           </div>
         </div>
 
-        {isLive && lastEvent && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px] text-slate-300">
-            <span className="truncate">
-              <strong className={getEventVisualStyle(lastEvent.tipo).labelClass}>
-                {lastEvent.minuto}&apos; {lastEvent.tipo}
-              </strong>
-              {' · '}
-              {lastEvent.jugador} ({lastEvent.equipo})
-            </span>
-            <span className="shrink-0 font-mono text-[10px] text-slate-400">
-              {match.eventosRecientes.length} ev.
-            </span>
+        {lastEvent && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => toggleMatchExpanded(match.matchId)}
+              className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 hover:border-sky-400/60 px-3 py-1.5 text-[11px] text-slate-300 text-left transition cursor-pointer"
+            >
+              <span className="truncate">
+                <strong className={getEventVisualStyle(lastEvent.tipo).labelClass}>
+                  {lastEvent.minuto}&apos; {lastEvent.tipo.replace(/_/g, ' ')}
+                </strong>
+                {' · '}
+                {CONTROL_EVENT_TYPES.has(lastEvent.tipo.trim().toUpperCase())
+                  ? 'Control de mesa'
+                  : lastEvent.equipo
+                  ? `${lastEvent.jugador} (${lastEvent.equipo})`
+                  : lastEvent.jugador}
+              </span>
+              <span className="shrink-0 inline-flex items-center gap-1 font-mono text-[10px] font-bold text-sky-300">
+                <List className="h-3 w-3" />
+                {isExpanded ? 'Ocultar' : `Historial (${match.eventosRecientes.length})`}
+                {isExpanded ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </span>
+            </button>
+
+            {isExpanded && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  <span>Historial del Partido ({match.eventosRecientes.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setFocusedMatchId(match.matchId)}
+                    className="inline-flex items-center gap-1 text-sky-400 hover:underline cursor-pointer"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    Vista enfocada
+                  </button>
+                </div>
+                {renderEventTimeline(match.eventosRecientes, 'max-h-56')}
+              </div>
+            )}
           </div>
         )}
 
@@ -384,6 +615,7 @@ export const PublicBoardModule: React.FC = () => {
   };
 
   return (
+    <>
     <div
       className={`rounded-2xl border bg-slate-900/95 shadow-2xl overflow-hidden transition-all duration-300 ${
         flashClass || 'border-slate-800'
@@ -444,31 +676,47 @@ export const PublicBoardModule: React.FC = () => {
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {availableCategories.map((cat) => {
-            const active = cat.toLowerCase() === selectedCategoria.toLowerCase();
+            const catKey = cat.toLowerCase();
+            const active = catKey === selectedCategoria.toLowerCase();
+            const isPulsing = pulsingCategory?.categoriaId.toLowerCase() === catKey;
+            const isUnread = !active && unreadCategories.has(catKey);
             const hasActivity =
-              teams.some((t) => t.categoriaId.toLowerCase() === cat.toLowerCase()) ||
-              matches.some((m) => m.categoriaId.toLowerCase() === cat.toLowerCase());
+              isUnread ||
+              isPulsing ||
+              teams.some((t) => t.categoriaId.toLowerCase() === catKey) ||
+              matches.some((m) => m.categoriaId.toLowerCase() === catKey);
             return (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategoria(cat)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-all duration-300 cursor-pointer ${
                   active
                     ? themeMode === 'imer-institucional'
                       ? 'imer-solid-dark bg-[#16325C] text-white'
                       : 'bg-[#EFC526] text-slate-950'
                     : 'border border-slate-800 bg-slate-900 text-slate-300 hover:border-sky-400'
-                }`}
+                } ${isPulsing ? pulsingCategory.className : ''}`}
               >
                 <span>{cat}</span>
                 {hasActivity && (
                   <span
-                    className={`inline-flex h-2 w-2 rounded-full ${
-                      active ? 'bg-emerald-400' : 'bg-emerald-500'
-                    }`}
-                    title="Categoría con equipos o partidos registrados"
-                  />
+                    className="relative inline-flex h-2 w-2"
+                    title={
+                      isUnread
+                        ? 'Nuevo evento en vivo en esta categoría'
+                        : 'Categoría con equipos o partidos registrados'
+                    }
+                  >
+                    {(isUnread || isPulsing) && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-85" />
+                    )}
+                    <span
+                      className={`relative inline-flex h-2 w-2 rounded-full ${
+                        active ? 'bg-emerald-400' : 'bg-emerald-500'
+                      }`}
+                    />
+                  </span>
                 )}
               </button>
             );
@@ -722,17 +970,28 @@ export const PublicBoardModule: React.FC = () => {
                         {m.fechaTorneo} · {m.venueNombre} · {m.estado}
                       </p>
                     </div>
-                    {maps && (
-                      <a
-                        href={maps}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-300"
+                    <div className="shrink-0 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFocusedMatchId(m.matchId)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 hover:border-sky-400 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+                        title="Ver detalle e historial de eventos del partido"
                       >
-                        <Navigation className="h-3 w-3" />
-                        GPS
-                      </a>
-                    )}
+                        <Maximize2 className="h-3 w-3" />
+                        Ver{m.eventosRecientes.length > 0 ? ` (${m.eventosRecientes.length})` : ''}
+                      </button>
+                      {maps && (
+                        <a
+                          href={maps}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-300"
+                        >
+                          <Navigation className="h-3 w-3" />
+                          GPS
+                        </a>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -741,5 +1000,181 @@ export const PublicBoardModule: React.FC = () => {
         )}
       </div>
     </div>
+
+    {/* Live-Synced Match Focus Modal */}
+    {focusedMatch && (() => {
+      const focusedMapsUrl = getMapsLink(
+        focusedMatch.venueMapsUrl,
+        focusedMatch.venueLat,
+        focusedMatch.venueLng
+      );
+      const focusedIsLive =
+        focusedMatch.estado === 'EN_JUEGO' || focusedMatch.estado === 'ENTRETIEMPO';
+      const focusedHighlighted = highlightedMatch?.matchId === focusedMatch.matchId;
+      const focusedFlash =
+        visibleFlash && visibleFlash.matchId === focusedMatch.matchId ? visibleFlash : null;
+      const { displayMin, displaySec } = getMatchLiveClock(focusedMatch);
+
+      return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5"
+          onClick={() => setFocusedMatchId(null)}
+        >
+          <div
+            className={`w-full max-w-2xl rounded-2xl border bg-slate-900 overflow-hidden transition-all duration-300 ${
+              focusedHighlighted ? highlightedMatch.className : 'border-slate-700 shadow-2xl'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="imer-solid-dark flex items-center justify-between gap-3 bg-[#16325C] px-4 py-3 text-white">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="rounded bg-[#EFC526] px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                  {publicBoard.categoriaId}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white">
+                  <Radio className={`h-3.5 w-3.5 text-emerald-300 ${focusedIsLive ? 'animate-pulse' : ''}`} />
+                  {focusedMatch.estado === 'FINALIZADO'
+                    ? 'Partido Finalizado'
+                    : focusedMatch.estado === 'ENTRETIEMPO'
+                    ? `Entretiempo · Min ${focusedMatch.minutoActual}'`
+                    : focusedMatch.estado === 'PROGRAMADO'
+                    ? 'Partido Programado'
+                    : `En Vivo · Minuto ${displayMin}'`}
+                </span>
+                {focusedMatch.estado === 'EN_JUEGO' && (
+                  <span className="inline-flex items-center gap-1 rounded bg-black/30 px-2 py-0.5 font-mono text-[11px] font-black tabular-nums text-emerald-300">
+                    <Clock className="h-3 w-3" />
+                    {String(displayMin).padStart(2, '0')}:{String(displaySec).padStart(2, '0')}
+                  </span>
+                )}
+                {focusedMatch.fechaTorneo && (
+                  <span className="text-[11px] text-blue-200">{focusedMatch.fechaTorneo}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFocusedMatchId(null)}
+                className="shrink-0 rounded-lg bg-black/25 hover:bg-black/40 p-1.5 text-white cursor-pointer"
+                aria-label="Cerrar vista enfocada"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {focusedFlash && (
+              <div
+                className={`${
+                  getEventVisualStyle(focusedFlash.tipo).bannerClass
+                } px-4 py-2 flex items-center justify-between text-xs font-black transition-colors duration-200`}
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  {focusedFlash.titulo} — {focusedFlash.subtitulo}
+                </span>
+                <span className="font-mono text-[10px]">{lastSyncLatencyMs}ms</span>
+              </div>
+            )}
+
+            <div className="p-4 sm:p-5 space-y-4">
+              {/* Scoreboard */}
+              <div
+                className={`rounded-2xl border bg-slate-950 p-4 space-y-3 transition-all duration-300 ${
+                  focusedHighlighted ? highlightedMatch.className : 'border-slate-800'
+                }`}
+              >
+                <div className="grid grid-cols-11 items-center gap-2 text-center">
+                  <div className="col-span-4 text-left">
+                    <span className="text-[10px] font-bold uppercase text-rose-400">Local</span>
+                    <h3 className="text-base sm:text-lg font-black text-white">
+                      {focusedMatch.localTeamNombre}
+                    </h3>
+                    <div className="mt-1.5 flex gap-1.5 text-[11px]">
+                      <span className="rounded bg-amber-400/20 px-2 py-0.5 font-bold text-amber-300">
+                        🟨 {focusedMatch.amarillasLocal}
+                      </span>
+                      <span className="rounded bg-rose-500/20 px-2 py-0.5 font-bold text-rose-300">
+                        🟥 {focusedMatch.rojasLocal}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="col-span-3 flex items-center justify-center gap-2">
+                    <span className="flex h-14 w-12 items-center justify-center rounded-xl border border-emerald-500/40 bg-slate-900 font-mono text-3xl font-black text-emerald-400">
+                      {focusedMatch.golesLocal}
+                    </span>
+                    <span className="text-xs font-black text-slate-500">VS</span>
+                    <span className="flex h-14 w-12 items-center justify-center rounded-xl border border-sky-500/40 bg-slate-900 font-mono text-3xl font-black text-sky-400">
+                      {focusedMatch.golesVisitante}
+                    </span>
+                  </div>
+
+                  <div className="col-span-4 text-right">
+                    <span className="text-[10px] font-bold uppercase text-sky-400">Visitante</span>
+                    <h3 className="text-base sm:text-lg font-black text-white">
+                      {focusedMatch.visitorTeamNombre}
+                    </h3>
+                    <div className="mt-1.5 flex justify-end gap-1.5 text-[11px]">
+                      <span className="rounded bg-amber-400/20 px-2 py-0.5 font-bold text-amber-300">
+                        🟨 {focusedMatch.amarillasVisitante}
+                      </span>
+                      <span className="rounded bg-rose-500/20 px-2 py-0.5 font-bold text-rose-300">
+                        🟥 {focusedMatch.rojasVisitante}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5 text-xs text-slate-300">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5 text-[#EFC526]" />
+                      {focusedMatch.venueNombre}
+                    </span>
+                    {focusedMatch.arbitroNombre && (
+                      <span className="text-slate-400">
+                        Árbitro: <strong className="text-slate-200">{focusedMatch.arbitroNombre}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {focusedMapsUrl && (
+                    <a
+                      href={focusedMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300"
+                    >
+                      <Navigation className="h-3 w-3" />
+                      Cómo llegar (GPS)
+                    </a>
+                  )}
+                </div>
+
+                {focusedMatch.actaFirmada && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    Acta Arbitral y Veeduría Firmada Digitalmente
+                  </div>
+                )}
+              </div>
+
+              {/* Full Live Event Timeline */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white">
+                    <List className="h-4 w-4 text-sky-400" />
+                    Historial Completo de Eventos ({focusedMatch.eventosRecientes.length})
+                  </h4>
+                  <span className="text-[11px] text-slate-400">
+                    Más reciente primero · En vivo
+                  </span>
+                </div>
+                {renderEventTimeline(focusedMatch.eventosRecientes, 'max-h-[42vh]')}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    })()}
+    </>
   );
 };

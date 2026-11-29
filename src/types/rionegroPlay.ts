@@ -20,11 +20,17 @@ export type DemoTabId =
 
 export type ThemeMode = 'imer-institucional' | 'estadio-dark';
 
+export type HabeasDataMethod =
+  | 'FIRMA_EN_PANTALLA'
+  | 'FIRMA_QR_MOVIL'
+  | 'WHATSAPP_24H';
+
 export interface AuthSession {
   token: string;
   role: UserRole;
   displayName: string;
   expiresInSeconds?: number;
+  expiresAtMs?: number;
 }
 
 export interface BackendVenue {
@@ -65,6 +71,7 @@ export interface BackendPlayer {
   nombres: string;
   apellidos: string;
   fechaNacimiento: string;
+  sexo?: 'M' | 'F' | 'NB' | '' | null;
   edad: number;
   categoriaId: string;
   clubId: string;
@@ -73,10 +80,18 @@ export interface BackendPlayer {
   posicion: string;
   epsEntidad: string;
   epsEstado: string;
+  acudienteTipoDocumento?: string | null;
+  acudienteNumeroDocumento?: string | null;
   acudienteNombre: string;
   acudienteTelefono: string;
   habeasDataAcceptedAtISO: string;
   habeasDataAcceptedBy: string;
+  habeasDataMetodo?: HabeasDataMethod | string | null;
+  habeasDataFirmaDataUrl?: string | null;
+  habeasDataFirmaHash?: string | null;
+  habeasDataWhatsappMessageId?: string | null;
+  habeasDataWhatsappPhone?: string | null;
+  habeasDataWhatsappConfirmedAtISO?: string | null;
   estadoDeportivo: string;
   motivoEstado: string;
   carnetHash: string;
@@ -93,12 +108,15 @@ export interface UpdatePlayerPayload {
   tipoDocumento?: string;
   numeroDocumento?: string;
   fechaNacimiento?: string;
+  sexo?: 'M' | 'F' | 'NB' | '' | null;
   categoriaId?: string;
   clubId?: string;
   dorsal?: number;
   posicion?: string;
   epsEntidad?: string;
   epsEstado?: string;
+  acudienteTipoDocumento?: string | null;
+  acudienteNumeroDocumento?: string | null;
   acudienteNombre?: string;
   acudienteTelefono?: string;
   estadoDeportivo?: 'HABILITADO' | 'SANCIONADO' | 'INHABILITADO';
@@ -121,6 +139,7 @@ export interface BackendMatchEvent {
   clientTimestampISO: string;
   serverTimestampISO: string;
   hashCriptografico: string;
+  registradoPor?: string;
 }
 
 export interface BackendActaVeeduria {
@@ -137,7 +156,9 @@ export interface BackendActaVeeduria {
   comentarioDelegados: string;
   observacionesArbitro: string;
   firmaDataUrl: string;
+  firmaPlanilleroDataUrl?: string;
   firmanteArbitro: string;
+  firmantePlanillero?: string;
   firmanteDelegadoLocal: string;
   firmanteDelegadoVisitante: string;
 }
@@ -284,14 +305,93 @@ export interface DocumentUploadItem {
   filename?: string;
 }
 
+export interface ScanGuardianIdResponse {
+  documentoValido: boolean;
+  tipoDocumento: string | null;
+  numeroDocumento: string | null;
+  nombres: string | null;
+  apellidos: string | null;
+  nombreCompleto: string | null;
+  confianzaIA: number;
+  modelUsed: string;
+  alertas: string[];
+}
+
+export interface CreateConsentSessionPayload {
+  channel?: 'FIRMA_QR_MOVIL' | 'WHATSAPP_24H';
+  acudienteTipoDocumento: string;
+  acudienteNumeroDocumento: string;
+  acudienteNombre: string;
+  deportistaResumen?: string;
+}
+
+export interface CreateConsentSessionResponse {
+  sessionId: string;
+  channel: string;
+  token: string;
+  signUrl: string;
+  waCode: string;
+  waCommandText: string;
+  expiresAtISO: string;
+}
+
+export interface PublicConsentSessionResponse {
+  sessionId: string;
+  status: string;
+  expired: boolean;
+  acudienteTipoDocumento: string;
+  acudienteNumeroDocumento: string;
+  acudienteNombre: string;
+  deportistaResumen?: string | null;
+  expiresAtISO: string;
+  signedAtISO?: string | null;
+}
+
+export interface SignConsentSessionResponse {
+  ok: boolean;
+  sessionId: string;
+  status: string;
+  signedAtISO: string;
+  firmaHash: string;
+}
+
+export interface ConsentSessionStatusResponse {
+  sessionId: string;
+  channel?: string | null;
+  waCode?: string | null;
+  status: string;
+  expired: boolean;
+  signedAtISO?: string | null;
+  firmaDataUrl?: string | null;
+  firmaHash?: string | null;
+  whatsappPhone?: string | null;
+  whatsappMessageId?: string | null;
+}
+
+export interface PlayerConsentStatusResponse {
+  carnetId: string;
+  habeasDataMetodo?: string | null;
+  habeasDataAcceptedAtISO?: string | null;
+  habeasDataFirmaHash?: string | null;
+  whatsappConfirmed: boolean;
+  habeasDataWhatsappPhone?: string | null;
+  habeasDataWhatsappMessageId?: string | null;
+  habeasDataWhatsappConfirmedAtISO?: string | null;
+}
+
 export interface ValidateInscriptionPayload {
   habeasDataAccepted: boolean;
+  acudienteTipoDocumento?: string;
+  acudienteNumeroDocumento?: string;
   acudienteNombre: string;
   acudienteTelefono: string;
   clubId: string;
   dorsalSugerido: number;
   posicion: string;
   files: DocumentUploadItem[];
+  habeasDataMetodo?: HabeasDataMethod;
+  habeasDataFirmaDataUrl?: string;
+  consentSessionId?: string;
 }
 
 export interface ValidateInscriptionResponse {
@@ -301,6 +401,7 @@ export interface ValidateInscriptionResponse {
   nombres: string | null;
   apellidos: string | null;
   fechaNacimiento: string | null;
+  sexo?: 'M' | 'F' | 'NB' | null;
   edadCalculada: number;
   categoriaAsignada: string;
   epsDetectada: string | null;
@@ -310,6 +411,8 @@ export interface ValidateInscriptionResponse {
   clubNombre: string;
   dorsalSugerido: number;
   posicion: string;
+  acudienteTipoDocumento?: string | null;
+  acudienteNumeroDocumento?: string | null;
   acudienteNombre: string;
   acudienteTelefono: string;
   confianzaIA: number;
@@ -325,14 +428,22 @@ export interface ApproveInscriptionPayload {
   nombres: string;
   apellidos: string;
   fechaNacimiento: string;
+  sexo?: 'M' | 'F' | 'NB' | '' | null;
   clubId: string;
   dorsal: number;
   posicion: string;
   epsDetectada: string;
   estadoAfiliacion: string;
+  acudienteTipoDocumento?: string;
+  acudienteNumeroDocumento?: string;
   acudienteNombre: string;
   acudienteTelefono: string;
   fotoDataUrl?: string | null;
+  origenValidacion?: 'IA' | 'IA_EDITADA' | 'MANUAL';
+  motivoManual?: string;
+  habeasDataMetodo?: HabeasDataMethod;
+  habeasDataFirmaDataUrl?: string;
+  consentSessionId?: string;
 }
 
 export interface ApproveInscriptionResponse {
@@ -346,6 +457,9 @@ export interface ApproveInscriptionResponse {
   apellidos: string;
   clubNombre: string;
   dorsal: number;
+  habeasDataMetodo?: HabeasDataMethod | string | null;
+  habeasDataFirmaHash?: string | null;
+  whatsappCarnetDispatched?: boolean;
 }
 
 export interface CarnetVerifyResponse {
@@ -439,6 +553,7 @@ export interface ActaVeeduria {
   };
   observacionesArbitro: string;
   firmaDataUrl: string;
+  firmaPlanilleroDataUrl?: string;
   firmanteArbitro: string;
   firmanteDelegadoLocal: string;
   firmanteDelegadoVisitante: string;
@@ -535,6 +650,7 @@ export interface PlayerCarnet {
   nombres: string;
   apellidos: string;
   fechaNacimiento: string;
+  sexo?: 'M' | 'F' | 'NB' | '' | null;
   edad: number;
   categoria: string;
   club: string;

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ClipboardCheck, KeyRound, Loader2, ShieldCheck, UserCheck, X } from 'lucide-react';
+import { ClipboardCheck, CloudOff, KeyRound, Loader2, ShieldCheck, UserCheck, X } from 'lucide-react';
 import { useTournament } from '../context/TournamentContext';
+import { hasValidOfflineAuth } from '../services/apiClient';
 import { UserRole } from '../types/rionegroPlay';
 
 export const RoleLoginModal: React.FC = () => {
-  const { loginModalRole, closeLoginModal, loginWithPin } = useTournament();
+  const { loginModalRole, closeLoginModal, loginWithPin, isOffline } = useTournament();
   const [role, setRole] = useState<UserRole>('ARBITRO');
   const [pin, setPin] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -78,7 +79,7 @@ export const RoleLoginModal: React.FC = () => {
               }`}
             >
               <UserCheck className="h-4 w-4 mx-auto mb-1" />
-              Árbitro en Cancha
+              Mesa / Planillero
             </button>
             <button
               type="button"
@@ -96,10 +97,13 @@ export const RoleLoginModal: React.FC = () => {
 
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1">
-              Nombre del Operador (opcional)
+              {role === 'ARBITRO'
+                ? 'Nombre del Planillero / Operador de Mesa *'
+                : 'Nombre del Operador (opcional)'}
             </label>
             <input
               type="text"
+              required={role === 'ARBITRO'}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder={
@@ -107,7 +111,7 @@ export const RoleLoginModal: React.FC = () => {
                   ? 'Coordinador Piloto IMER'
                   : role === 'OPERADOR'
                   ? 'Operador de Matrículas'
-                  : 'Juez Central'
+                  : 'Ej. Laura Restrepo (Planillero)'
               }
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-400"
             />
@@ -125,6 +129,17 @@ export const RoleLoginModal: React.FC = () => {
             />
           </div>
 
+          {isOffline && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-100 flex items-start gap-2">
+              <CloudOff className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                {hasValidOfflineAuth(role)
+                  ? 'Modo Offline activo: tu PIN se verificará localmente contra la sesión previamente autenticada en este dispositivo.'
+                  : 'Modo Offline activo: no existe una sesión previa guardada para este rol en este dispositivo. Requiere conexión para el primer ingreso.'}
+              </span>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs font-semibold text-rose-200">
               {errorMsg}
@@ -138,7 +153,11 @@ export const RoleLoginModal: React.FC = () => {
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             Ingresar como{' '}
-            {role === 'ADMIN_IMER' ? 'Admin Piloto' : role === 'OPERADOR' ? 'Operador' : 'Árbitro'}
+            {role === 'ADMIN_IMER'
+              ? 'Admin Piloto'
+              : role === 'OPERADOR'
+              ? 'Operador'
+              : 'Planillero / Mesa'}
           </button>
         </form>
       </div>

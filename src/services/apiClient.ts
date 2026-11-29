@@ -1,4 +1,5 @@
 import { env } from '../config/env';
+import { sha256Hex } from '../utils/cryptoHash';
 import {
   ApproveInscriptionPayload,
   ApproveInscriptionResponse,
@@ -11,7 +12,15 @@ import {
   BackendTeam,
   BackendVenue,
   CarnetVerifyResponse,
+  ConsentSessionStatusResponse,
+  CreateConsentSessionPayload,
+  CreateConsentSessionResponse,
+  DocumentUploadItem,
+  PlayerConsentStatusResponse,
+  PublicConsentSessionResponse,
   PurgeResultResponse,
+  ScanGuardianIdResponse,
+  SignConsentSessionResponse,
   UpdatePlayerPayload,
   UserRole,
   ValidateInscriptionPayload,
@@ -19,6 +28,106 @@ import {
 } from '../types/rionegroPlay';
 
 const AUTH_STORAGE_KEY = 'rionegro_play_auth_session_v1';
+const OFFLINE_AUTH_STORAGE_KEY = 'rionegro_play_offline_auth_v1';
+
+interface OfflineAuthRecord {
+  role: UserRole;
+  displayName: string;
+  token: string;
+  expiresAtMs: number;
+  salt: string;
+  pinHash: string;
+}
+
+function readOfflineAuthMap(): Partial<Record<UserRole, OfflineAuthRecord>> {
+  try {
+    const raw = localStorage.getItem(OFFLINE_AUTH_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<Record<UserRole, OfflineAuthRecord>>;
+  } catch {
+    return {};
+  }
+}
+
+function writeOfflineAuthMap(map: Partial<Record<UserRole, OfflineAuthRecord>>): void {
+  try {
+    localStorage.setItem(OFFLINE_AUTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function saveOfflineAuthCredential(
+  pin: string,
+  session: AuthSession
+): Promise<void> {
+  const salt =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const pinHash = await sha256Hex(`${salt}|${session.role}|${pin}`);
+  const expiresAtMs =
+    session.expiresAtMs ||
+    Date.now() + (session.expiresInSeconds || 12 * 3600) * 1000;
+  const map = readOfflineAuthMap();
+  map[session.role] = {
+    role: session.role,
+    displayName: session.displayName,
+    token: session.token,
+    expiresAtMs,
+    salt,
+    pinHash,
+  };
+  writeOfflineAuthMap(map);
+}
+
+export function hasValidOfflineAuth(role?: UserRole): boolean {
+  const map = readOfflineAuthMap();
+  const now = Date.now();
+  if (role) {
+    const rec = map[role];
+    return Boolean(rec && rec.token && rec.expiresAtMs > now);
+  }
+  const arb = map.ARBITRO;
+  const adm = map.ADMIN_IMER;
+  return Boolean(
+    (arb && arb.token && arb.expiresAtMs > now) ||
+      (adm && adm.token && adm.expiresAtMs > now)
+  );
+}
+
+export async function verifyOfflineLogin(
+  pin: string,
+  role: UserRole,
+  displayName?: string
+): Promise<AuthSession> {
+  const map = readOfflineAuthMap();
+  const rec = map[role];
+  if (!rec || !rec.token) {
+    throw new Error(
+      'Sin conexión: debes autenticarte al menos una vez con internet en este dispositivo para habilitar el ingreso offline.'
+    );
+  }
+  if (rec.expiresAtMs <= Date.now()) {
+    delete map[role];
+    writeOfflineAuthMap(map);
+    throw new Error(
+      'Tu sesión offline expiró. Conéctate a internet para renovar el acceso con tu PIN.'
+    );
+  }
+  const candidateHash = await sha256Hex(`${rec.salt}|${role}|${pin}`);
+  if (candidateHash !== rec.pinHash) {
+    throw new Error('PIN incorrecto (verificación offline).');
+  }
+  const restored: AuthSession = {
+    token: rec.token,
+    role: rec.role,
+    displayName: displayName?.trim() || rec.displayName,
+    expiresAtMs: rec.expiresAtMs,
+  };
+  saveStoredAuth(restored);
+  return restored;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -36,7 +145,12 @@ export function getStoredAuth(): AuthSession | null {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthSession;
-    return parsed?.token && parsed?.role ? parsed : null;
+    if (!parsed?.token || !parsed?.role) return null;
+    if (parsed.expiresAtMs && parsed.expiresAtMs <= Date.now()) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -120,12 +234,69 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ pin, role, displayName }),
     });
-    saveStoredAuth(res);
-    return res;
+    const sessionWithExpiry: AuthSession = {
+      ...res,
+      expiresAtMs: Date.now() + (res.expiresInSeconds || 12 * 3600) * 1000,
+    };
+    saveStoredAuth(sessionWithExpiry);
+    await saveOfflineAuthCredential(pin, sessionWithExpiry);
+    return sessionWithExpiry;
   },
 
   logout(): void {
     saveStoredAuth(null);
+  },
+
+  async scanGuardianId(files: DocumentUploadItem[]): Promise<ScanGuardianIdResponse> {
+    return request('/api/inscriptions/scan-guardian-id', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ files }),
+    });
+  },
+
+  async createConsentSession(
+    payload: CreateConsentSessionPayload
+  ): Promise<CreateConsentSessionResponse> {
+    return request('/api/consents/sessions', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getConsentSessionStatus(sessionId: string): Promise<ConsentSessionStatusResponse> {
+    return request(`/api/consents/sessions/${encodeURIComponent(sessionId)}/status`, {
+      auth: true,
+      cache: 'no-store',
+    });
+  },
+
+  async getPublicConsentSession(
+    sessionId: string,
+    token: string
+  ): Promise<PublicConsentSessionResponse> {
+    const query = new URLSearchParams({ t: token }).toString();
+    return request(`/api/consents/sessions/${encodeURIComponent(sessionId)}?${query}`, {
+      cache: 'no-store',
+    });
+  },
+
+  async signPublicConsentSession(
+    sessionId: string,
+    payload: { token: string; accepted: boolean; firmaDataUrl: string }
+  ): Promise<SignConsentSessionResponse> {
+    return request(`/api/consents/sessions/${encodeURIComponent(sessionId)}/sign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getPlayerConsentStatus(carnetId: string): Promise<PlayerConsentStatusResponse> {
+    return request(`/api/inscriptions/${encodeURIComponent(carnetId)}/consent-status`, {
+      auth: true,
+      cache: 'no-store',
+    });
   },
 
   async validateInscription(
@@ -214,7 +385,9 @@ export const apiClient = {
       comentarioDelegados: string;
       observacionesArbitro: string;
       firmaDataUrl: string;
+      firmaPlanilleroDataUrl: string;
       firmanteArbitro: string;
+      firmantePlanillero: string;
       firmanteDelegadoLocal: string;
       firmanteDelegadoVisitante: string;
     }
@@ -324,6 +497,35 @@ export const apiClient = {
       method: 'POST',
       auth: true,
       body: JSON.stringify(payload),
+    });
+  },
+
+  async updateMatch(
+    matchId: string,
+    payload: {
+      categoriaId: string;
+      localTeamId: string;
+      visitorTeamId: string;
+      venueId: string;
+      scheduledAtISO: string;
+      fechaTorneo: string;
+      arbitroNombre: string;
+      veedorImer?: string;
+    }
+  ): Promise<BackendMatch> {
+    return request(`/api/admin/matches/${encodeURIComponent(matchId)}`, {
+      method: 'PUT',
+      auth: true,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteMatch(
+    matchId: string
+  ): Promise<{ ok: boolean; deletedMatchId: string }> {
+    return request(`/api/admin/matches/${encodeURIComponent(matchId)}`, {
+      method: 'DELETE',
+      auth: true,
     });
   },
 

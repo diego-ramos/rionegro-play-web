@@ -12,4 +12,6 @@ export const whatsappPresetLinks = {
   sanciones: () => buildWhatsAppUrl('SANCIONES'),
   carnet: (documento?: string) =>
     buildWhatsAppUrl(documento ? `CARNET ${documento}` : 'CARNET '),
+  autorizo: (documento?: string) =>
+    buildWhatsAppUrl(documento ? `AUTORIZO ${documento}` : 'AUTORIZO '),
 };

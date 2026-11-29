@@ -16,8 +16,11 @@ import {
   Pencil,
   Plus,
   Search,
+  Shield,
   ShieldAlert,
   Trash2,
+  Upload,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import { useTournament } from '../context/TournamentContext';
 import { apiClient } from '../services/apiClient';
 import {
   BackendActaSummary,
+  BackendMatch,
   BackendPlayer,
   BackendTeam,
   BackendVenue,
@@ -40,9 +44,20 @@ import {
   normalizeVenueText,
   parseMapInput,
 } from '../utils/mapLinks';
+import { CameraCaptureModal, CameraCaptureResult } from './CameraCaptureModal';
 import { VenueMapPickerModal, VenueMapSelection } from './VenueMapPickerModal';
 
-type AdminSubTab = 'canchas' | 'equipos' | 'partidos' | 'actas' | 'cierre';
+type AdminSubTab = 'canchas' | 'equipos' | 'deportistas' | 'partidos' | 'actas' | 'cierre';
+
+const PLAYERS_PAGE_SIZE = 25;
+
+function normalizeAdminSearch(val: string): string {
+  return val
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 export const AdminPanelModule: React.FC = () => {
   const {
@@ -82,8 +97,16 @@ export const AdminPanelModule: React.FC = () => {
   const [teamCategoria, setTeamCategoria] = useState(selectedCategoria);
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [confirmDeleteTeamId, setConfirmDeleteTeamId] = useState<string | null>(null);
+  const [teamSearchQuery, setTeamSearchQuery] = useState('');
+  const [teamCategoryFilter, setTeamCategoryFilter] = useState<string>('ALL');
+
+  // Players filters & pagination
   const [selectedTeamFilterId, setSelectedTeamFilterId] = useState<string>('ALL');
+  const [playerCategoryFilter, setPlayerCategoryFilter] = useState<string>('ALL');
+  const [playerStatusFilter, setPlayerStatusFilter] = useState<string>('ALL');
+  const [playerSexFilter, setPlayerSexFilter] = useState<string>('ALL');
   const [playerSearchQuery, setPlayerSearchQuery] = useState('');
+  const [playerPage, setPlayerPage] = useState(1);
 
   // Player edit modal & delete confirmation
   const [confirmDeletePlayerId, setConfirmDeletePlayerId] = useState<string | null>(null);
@@ -93,12 +116,15 @@ export const AdminPanelModule: React.FC = () => {
   const [editPlayerTipoDoc, setEditPlayerTipoDoc] = useState('TI');
   const [editPlayerNumDoc, setEditPlayerNumDoc] = useState('');
   const [editPlayerFechaNac, setEditPlayerFechaNac] = useState('');
+  const [editPlayerSexo, setEditPlayerSexo] = useState<'' | 'M' | 'F' | 'NB'>('');
   const [editPlayerCategoria, setEditPlayerCategoria] = useState('');
   const [editPlayerClubId, setEditPlayerClubId] = useState('');
   const [editPlayerDorsal, setEditPlayerDorsal] = useState('');
   const [editPlayerPosicion, setEditPlayerPosicion] = useState('');
   const [editPlayerEpsEntidad, setEditPlayerEpsEntidad] = useState('');
   const [editPlayerEpsEstado, setEditPlayerEpsEstado] = useState('ACTIVO');
+  const [editPlayerAcudienteTipoDoc, setEditPlayerAcudienteTipoDoc] = useState('CC');
+  const [editPlayerAcudienteNumDoc, setEditPlayerAcudienteNumDoc] = useState('');
   const [editPlayerAcudienteNombre, setEditPlayerAcudienteNombre] = useState('');
   const [editPlayerAcudienteTelefono, setEditPlayerAcudienteTelefono] = useState('');
   const [editPlayerEstado, setEditPlayerEstado] = useState<'HABILITADO' | 'SANCIONADO' | 'INHABILITADO'>('HABILITADO');
@@ -106,6 +132,7 @@ export const AdminPanelModule: React.FC = () => {
   const [editPlayerFotoDataUrl, setEditPlayerFotoDataUrl] = useState('');
   const [editPlayerFotoChanged, setEditPlayerFotoChanged] = useState(false);
   const [editPlayerError, setEditPlayerError] = useState<string | null>(null);
+  const [editPhotoCameraOpen, setEditPhotoCameraOpen] = useState(false);
   const editPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Match form
@@ -116,6 +143,9 @@ export const AdminPanelModule: React.FC = () => {
   const [matchFecha, setMatchFecha] = useState('Jornada Piloto 1');
   const [matchScheduled, setMatchScheduled] = useState('2026-11-28T14:00');
   const [matchReferee, setMatchReferee] = useState('Carlos Mario Gómez');
+  const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const [confirmDeleteMatchId, setConfirmDeleteMatchId] = useState<string | null>(null);
+  const [matchListSearch, setMatchListSearch] = useState('');
 
   // Purge confirmation
   const [purgeConfirmText, setPurgeConfirmText] = useState('');
@@ -145,25 +175,116 @@ export const AdminPanelModule: React.FC = () => {
     [players, teamById]
   );
 
+  const filteredTeams = useMemo(() => {
+    const q = normalizeAdminSearch(teamSearchQuery);
+    return teams
+      .filter((t) => {
+        if (
+          teamCategoryFilter !== 'ALL' &&
+          t.categoriaId.toLowerCase() !== teamCategoryFilter.toLowerCase()
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        return normalizeAdminSearch(`${t.nombre} ${t.barrio} ${t.categoriaId}`).includes(q);
+      })
+      .sort((a, b) => {
+        const catDiff = a.categoriaId.localeCompare(b.categoriaId, 'es');
+        return catDiff !== 0 ? catDiff : a.nombre.localeCompare(b.nombre, 'es');
+      });
+  }, [teams, teamCategoryFilter, teamSearchQuery]);
+
+  const teamsForPlayerFilter = useMemo(() => {
+    if (playerCategoryFilter === 'ALL') return teams;
+    return teams.filter(
+      (t) => t.categoriaId.toLowerCase() === playerCategoryFilter.toLowerCase()
+    );
+  }, [teams, playerCategoryFilter]);
+
+  const sexSummary = useMemo(() => {
+    let f = 0;
+    let m = 0;
+    let nb = 0;
+    let unset = 0;
+    for (const p of players) {
+      const s = (p.sexo || '').toUpperCase();
+      if (s === 'F') f++;
+      else if (s === 'M') m++;
+      else if (s === 'NB') nb++;
+      else unset++;
+    }
+    return { f, m, nb, unset };
+  }, [players]);
+
   const filteredPlayers = useMemo(() => {
-    const q = playerSearchQuery.trim().toLowerCase();
+    const q = normalizeAdminSearch(playerSearchQuery);
     return players.filter((p) => {
+      if (
+        playerCategoryFilter !== 'ALL' &&
+        p.categoriaId.toLowerCase() !== playerCategoryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        playerStatusFilter !== 'ALL' &&
+        p.estadoDeportivo.toUpperCase() !== playerStatusFilter
+      ) {
+        return false;
+      }
+      if (playerSexFilter !== 'ALL') {
+        const s = (p.sexo || '').toUpperCase();
+        if (playerSexFilter === 'UNSET') {
+          if (s === 'F' || s === 'M' || s === 'NB') return false;
+        } else if (s !== playerSexFilter) {
+          return false;
+        }
+      }
       if (selectedTeamFilterId === 'UNASSIGNED') {
         if (teamById.has(p.clubId)) return false;
       } else if (selectedTeamFilterId !== 'ALL') {
         if (p.clubId !== selectedTeamFilterId) return false;
       }
       if (!q) return true;
-      const fullName = `${p.nombres} ${p.apellidos}`.toLowerCase();
-      return (
-        fullName.includes(q) ||
-        p.numeroDocumento.toLowerCase().includes(q) ||
-        String(p.dorsal).includes(q) ||
-        p.clubNombre.toLowerCase().includes(q) ||
-        p.categoriaId.toLowerCase().includes(q)
-      );
+      return normalizeAdminSearch(
+        `${p.nombres} ${p.apellidos} ${p.numeroDocumento} ${p.dorsal} ${p.clubNombre} ${p.categoriaId} ${p.acudienteNombre || ''}`
+      ).includes(q);
     });
-  }, [players, selectedTeamFilterId, playerSearchQuery, teamById]);
+  }, [
+    players,
+    playerCategoryFilter,
+    playerStatusFilter,
+    playerSexFilter,
+    selectedTeamFilterId,
+    playerSearchQuery,
+    teamById,
+  ]);
+
+  const totalPlayerPages = Math.max(1, Math.ceil(filteredPlayers.length / PLAYERS_PAGE_SIZE));
+  const safePlayerPage = Math.min(playerPage, totalPlayerPages);
+  const paginatedPlayers = useMemo(() => {
+    const start = (safePlayerPage - 1) * PLAYERS_PAGE_SIZE;
+    return filteredPlayers.slice(start, start + PLAYERS_PAGE_SIZE);
+  }, [filteredPlayers, safePlayerPage]);
+
+  useEffect(() => {
+    setPlayerPage(1);
+  }, [
+    playerSearchQuery,
+    playerCategoryFilter,
+    playerStatusFilter,
+    playerSexFilter,
+    selectedTeamFilterId,
+  ]);
+
+  const openPlayersForTeam = (teamId: string) => {
+    setSelectedTeamFilterId(teamId);
+    setPlayerCategoryFilter('ALL');
+    setPlayerStatusFilter('ALL');
+    setPlayerSexFilter('ALL');
+    setPlayerSearchQuery('');
+    setPlayerPage(1);
+    setSubTab('deportistas');
+  };
 
   const derivedFromBirthDate = useMemo(
     () => computeImerCategoryFromBirthDate(editPlayerFechaNac),
@@ -584,6 +705,9 @@ export const AdminPanelModule: React.FC = () => {
     setEditPlayerTipoDoc(player.tipoDocumento || 'TI');
     setEditPlayerNumDoc(player.numeroDocumento || '');
     setEditPlayerFechaNac(player.fechaNacimiento || '');
+    setEditPlayerSexo(
+      player.sexo === 'M' || player.sexo === 'F' || player.sexo === 'NB' ? player.sexo : ''
+    );
     setEditPlayerCategoria(player.categoriaId || selectedCategoria);
     setEditPlayerClubId(player.clubId || '');
     setEditPlayerDorsal(player.dorsal ? String(player.dorsal) : '');
@@ -594,6 +718,8 @@ export const AdminPanelModule: React.FC = () => {
     );
     setEditPlayerEpsEntidad(player.epsEntidad || '');
     setEditPlayerEpsEstado(player.epsEstado || 'ACTIVO');
+    setEditPlayerAcudienteTipoDoc(player.acudienteTipoDocumento || 'CC');
+    setEditPlayerAcudienteNumDoc(player.acudienteNumeroDocumento || '');
     setEditPlayerAcudienteNombre(player.acudienteNombre || '');
     setEditPlayerAcudienteTelefono(player.acudienteTelefono || '');
     setEditPlayerEstado(
@@ -606,9 +732,18 @@ export const AdminPanelModule: React.FC = () => {
     setEditPlayerMotivo(player.motivoEstado || '');
     setEditPlayerFotoDataUrl(player.fotoDataUrl || '');
     setEditPlayerFotoChanged(false);
+    setEditPhotoCameraOpen(false);
     if (editPhotoInputRef.current) editPhotoInputRef.current.value = '';
     setEditPlayerError(null);
     setConfirmDeletePlayerId(null);
+  };
+
+  const handleEditPhotoCameraConfirm = (result: CameraCaptureResult) => {
+    setEditPlayerFotoDataUrl(result.dataUrl);
+    setEditPlayerFotoChanged(true);
+    setEditPlayerError(null);
+    if (editPhotoInputRef.current) editPhotoInputRef.current.value = '';
+    setEditPhotoCameraOpen(false);
   };
 
   const handleEditPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -674,12 +809,15 @@ export const AdminPanelModule: React.FC = () => {
       tipoDocumento: editPlayerTipoDoc,
       numeroDocumento: editPlayerNumDoc.trim(),
       fechaNacimiento: editPlayerFechaNac.trim(),
+      sexo: editPlayerSexo,
       categoriaId: effectiveEditCategoria,
       clubId: editPlayerClubId,
       dorsal: parsedEditDorsal,
       posicion: editPlayerPosicion.trim() || 'Sin definir',
       epsEntidad: editPlayerEpsEntidad.trim() || 'EPS VERIFICADA',
       epsEstado: editPlayerEpsEstado,
+      acudienteTipoDocumento: editPlayerAcudienteTipoDoc,
+      acudienteNumeroDocumento: editPlayerAcudienteNumDoc.trim(),
       acudienteNombre: editPlayerAcudienteNombre.trim(),
       acudienteTelefono: normalizedEditPhone,
       estadoDeportivo: editPlayerEstado,
@@ -718,20 +856,89 @@ export const AdminPanelModule: React.FC = () => {
     }, `Deportista "${player.nombres} ${player.apellidos}" eliminado correctamente.`);
   };
 
-  const handleCreateMatch = async (e: React.FormEvent) => {
+  const toLocalDateTimeInput = (iso?: string): string => {
+    if (!iso) return '2026-11-28T14:00';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '2026-11-28T14:00';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const formatAdminMatchDate = (iso?: string): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('es-CO', {
+      timeZone: 'America/Bogota',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d);
+  };
+
+  const isMatchLocked = (m: BackendMatch): boolean =>
+    m.estado !== 'PROGRAMADO' || m.eventos.length > 0 || Boolean(m.acta?.firmada);
+
+  const resetMatchForm = () => {
+    setEditingMatchId(null);
+    setMatchFecha('Jornada Piloto 1');
+    setMatchScheduled('2026-11-28T14:00');
+    setMatchReferee('Carlos Mario Gómez');
+  };
+
+  const handleStartEditMatch = (m: BackendMatch) => {
+    if (isMatchLocked(m)) return;
+    setEditingMatchId(m.id);
+    setConfirmDeleteMatchId(null);
+    setMatchCategoria(m.categoriaId);
+    setMatchLocalId(m.localTeamId);
+    setMatchVisitorId(m.visitorTeamId);
+    setMatchVenueId(m.venueId);
+    setMatchFecha(m.fechaTorneo || 'Jornada Piloto 1');
+    setMatchScheduled(toLocalDateTimeInput(m.scheduledAtISO));
+    setMatchReferee(m.arbitroNombre || '');
+    setErrorMsg(null);
+    setFeedback(null);
+  };
+
+  const handleSaveMatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      categoriaId: matchCategoria,
+      localTeamId: matchLocalId,
+      visitorTeamId: matchVisitorId,
+      venueId: matchVenueId,
+      fechaTorneo: matchFecha.trim(),
+      scheduledAtISO: new Date(matchScheduled).toISOString(),
+      arbitroNombre: matchReferee.trim(),
+    };
+    if (editingMatchId) {
+      await runAction(async () => {
+        await apiClient.updateMatch(editingMatchId, payload);
+        setSelectedCategoria(matchCategoria);
+        resetMatchForm();
+      }, 'Partido actualizado correctamente.');
+    } else {
+      await runAction(async () => {
+        await apiClient.upsertMatch(payload);
+        setSelectedCategoria(matchCategoria);
+      }, 'Partido programado correctamente.');
+    }
+  };
+
+  const handleDeleteMatch = async (m: BackendMatch) => {
+    if (isMatchLocked(m)) return;
     await runAction(async () => {
-      await apiClient.upsertMatch({
-        categoriaId: matchCategoria,
-        localTeamId: matchLocalId,
-        visitorTeamId: matchVisitorId,
-        venueId: matchVenueId,
-        fechaTorneo: matchFecha,
-        scheduledAtISO: new Date(matchScheduled).toISOString(),
-        arbitroNombre: matchReferee,
-      });
-      setSelectedCategoria(matchCategoria);
-    }, 'Partido programado correctamente.');
+      await apiClient.deleteMatch(m.id);
+      if (editingMatchId === m.id) {
+        resetMatchForm();
+      }
+      setConfirmDeleteMatchId(null);
+    }, `Partido "${m.localTeamNombre} vs ${m.visitorTeamNombre}" eliminado correctamente.`);
   };
 
   const handleTogglePlayerStatus = async (
@@ -808,10 +1015,11 @@ export const AdminPanelModule: React.FC = () => {
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'canchas', label: '1. Canchas GPS', icon: <MapPin className="h-3.5 w-3.5" /> },
-            { id: 'equipos', label: '2. Equipos y Jugadores', icon: <Users className="h-3.5 w-3.5" /> },
-            { id: 'partidos', label: '3. Partidos', icon: <Calendar className="h-3.5 w-3.5" /> },
-            { id: 'actas', label: '4. Actas y Veeduría', icon: <FileCheck2 className="h-3.5 w-3.5" /> },
-            { id: 'cierre', label: '5. Exportar / Purga', icon: <Download className="h-3.5 w-3.5" /> },
+            { id: 'equipos', label: `2. Equipos (${teams.length})`, icon: <Shield className="h-3.5 w-3.5" /> },
+            { id: 'deportistas', label: `3. Deportistas (${players.length})`, icon: <Users className="h-3.5 w-3.5" /> },
+            { id: 'partidos', label: '4. Partidos', icon: <Calendar className="h-3.5 w-3.5" /> },
+            { id: 'actas', label: '5. Actas y Veeduría', icon: <FileCheck2 className="h-3.5 w-3.5" /> },
+            { id: 'cierre', label: '6. Exportar / Purga', icon: <Download className="h-3.5 w-3.5" /> },
           ].map((t) => (
             <button
               key={t.id}
@@ -1142,102 +1350,516 @@ export const AdminPanelModule: React.FC = () => {
             </button>
           </form>
 
-          <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-5">
+          <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
             {/* Registered Teams */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-black text-white">Equipos ({teams.length})</h3>
-                <span className="text-[11px] text-slate-400">
-                  Haz clic en un equipo para ver su nómina o edita/elimina
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Equipos Registrados ({filteredTeams.length}
+                  {filteredTeams.length !== teams.length ? ` de ${teams.length}` : ''})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Usa <strong>Ver deportistas</strong> para abrir la nómina filtrada en la pestaña Deportistas
+                </p>
               </div>
 
-              {teams.length === 0 ? (
-                <p className="text-xs text-slate-400">
-                  Aún no hay equipos registrados en el backend del piloto.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {teams.map((t) => {
-                    const count = playerCountByTeamId.get(t.id) || 0;
-                    const isEditingThis = editingTeamId === t.id;
-                    const isFiltered = selectedTeamFilterId === t.id;
-                    return (
-                      <div
-                        key={t.id}
-                        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-slate-950 px-3.5 py-2.5 text-xs ${
-                          isEditingThis
-                            ? 'border-sky-500 ring-1 ring-sky-500/40'
-                            : isFiltered
-                            ? 'border-emerald-500/60 ring-1 ring-emerald-500/30'
-                            : 'border-slate-800'
-                        }`}
+              {teams.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={teamCategoryFilter}
+                    onChange={(e) => setTeamCategoryFilter(e.target.value)}
+                    aria-label="Filtrar equipos por categoría"
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="ALL">Todas las categorías</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={teamSearchQuery}
+                      onChange={(e) => setTeamSearchQuery(e.target.value)}
+                      placeholder="Buscar equipo o barrio..."
+                      className="w-44 sm:w-52 rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-7 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                    />
+                    {teamSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setTeamSearchQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
                       >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-white truncate">{t.nombre}</span>
-                            <span className="rounded bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-black text-sky-300">
-                              {t.categoriaId}
-                            </span>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {teams.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                Aún no hay equipos registrados en el backend del piloto.
+              </p>
+            ) : filteredTeams.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-5 text-center text-xs text-slate-400 space-y-2">
+                <p>Ningún equipo coincide con el filtro actual.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeamCategoryFilter('ALL');
+                    setTeamSearchQuery('');
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-bold text-sky-300 cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[34rem] overflow-auto pr-1">
+                {filteredTeams.map((t) => {
+                  const count = playerCountByTeamId.get(t.id) || 0;
+                  const isEditingThis = editingTeamId === t.id;
+                  return (
+                    <div
+                      key={t.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-slate-950 px-3.5 py-2.5 text-xs ${
+                        isEditingThis
+                          ? 'border-sky-500 ring-1 ring-sky-500/40'
+                          : 'border-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-white truncate">{t.nombre}</span>
+                          <span className="rounded bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-black text-sky-300">
+                            {t.categoriaId}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Barrio/Vereda: {t.barrio || 'Rionegro'} · {count}{' '}
+                          {count === 1 ? 'deportista inscrito' : 'deportistas inscritos'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openPlayersForTeam(t.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300 cursor-pointer"
+                          title="Abrir panel de Deportistas filtrado para este equipo"
+                        >
+                          <Users className="h-3 w-3" />
+                          Ver deportistas ({count})
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditTeam(t)}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                          title="Editar equipo"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Editar
+                        </button>
+
+                        {confirmDeleteTeamId === t.id ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
+                            <span>¿Eliminar?</span>
                             <button
                               type="button"
-                              onClick={() =>
-                                setSelectedTeamFilterId(isFiltered ? 'ALL' : t.id)
-                              }
-                              className={`rounded border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
-                                isFiltered
-                                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
-                              }`}
-                              title="Filtrar deportistas de este equipo"
+                              disabled={busy}
+                              onClick={() => void handleDeleteTeam(t)}
+                              className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
                             >
-                              {count} {count === 1 ? 'deportista' : 'deportistas'}
+                              Sí
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTeamId(null)}
+                              className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTeamId(t.id)}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
+                            title="Eliminar equipo"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. DEPORTISTAS */}
+      {subTab === 'deportistas' && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-black text-white">
+                  Deportistas Inscritos ({filteredPlayers.length}
+                  {filteredPlayers.length !== players.length ? ` de ${players.length}` : ''})
+                </h3>
+                {players.length > 0 && (
+                  <span className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                    F: {sexSummary.f} · M: {sexSummary.m}
+                    {sexSummary.nb > 0 ? ` · NB: ${sexSummary.nb}` : ''}
+                    {sexSummary.unset > 0 ? ` · Sin definir: ${sexSummary.unset}` : ''}
+                  </span>
+                )}
+                {selectedTeamFilterId !== 'ALL' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
+                    {selectedTeamFilterId === 'UNASSIGNED'
+                      ? 'Sin equipo válido'
+                      : `Equipo: ${teamById.get(selectedTeamFilterId)?.nombre || selectedTeamFilterId}`}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTeamFilterId('ALL')}
+                      title="Quitar filtro de equipo"
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Filtra por categoría, equipo, estado deportivo o busca por nombre, documento y dorsal.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSubTab('equipos')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:border-sky-400 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                <Shield className="h-3.5 w-3.5 text-sky-400" />
+                Ir a Equipos
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('inscripcion-ia')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-black text-white cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Inscribir Deportista
+              </button>
+            </div>
+          </div>
+
+          {players.length > 0 && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-12">
+              <div className="relative lg:col-span-3">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={playerSearchQuery}
+                  onChange={(e) => setPlayerSearchQuery(e.target.value)}
+                  placeholder="Buscar nombre, doc, dorsal..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-7 py-2 text-xs text-white outline-none focus:border-sky-400"
+                />
+                {playerSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setPlayerSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={playerCategoryFilter}
+                onChange={(e) => {
+                  setPlayerCategoryFilter(e.target.value);
+                  setSelectedTeamFilterId('ALL');
+                }}
+                aria-label="Filtrar deportistas por categoría"
+                className="lg:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+              >
+                <option value="ALL">Todas las categorías</option>
+                {availableCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedTeamFilterId}
+                onChange={(e) => setSelectedTeamFilterId(e.target.value)}
+                aria-label="Filtrar deportistas por equipo"
+                className="lg:col-span-3 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+              >
+                <option value="ALL">Todos los equipos ({players.length})</option>
+                {teamsForPlayerFilter.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.nombre} ({t.categoriaId}) — {playerCountByTeamId.get(t.id) || 0}
+                  </option>
+                ))}
+                {unassignedPlayersCount > 0 && (
+                  <option value="UNASSIGNED">
+                    Sin equipo válido ({unassignedPlayersCount})
+                  </option>
+                )}
+              </select>
+
+              <select
+                value={playerSexFilter}
+                onChange={(e) => setPlayerSexFilter(e.target.value)}
+                aria-label="Filtrar deportistas por sexo"
+                className="lg:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+              >
+                <option value="ALL">Sexo: Todos</option>
+                <option value="F">Femenino (F)</option>
+                <option value="M">Masculino (M)</option>
+                <option value="NB">No binario (NB)</option>
+                <option value="UNSET">Sin especificar</option>
+              </select>
+
+              <select
+                value={playerStatusFilter}
+                onChange={(e) => setPlayerStatusFilter(e.target.value)}
+                aria-label="Filtrar deportistas por estado deportivo"
+                className="lg:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+              >
+                <option value="ALL">Todos los estados</option>
+                <option value="HABILITADO">Habilitados</option>
+                <option value="SANCIONADO">Sancionados</option>
+                <option value="INHABILITADO">Inhabilitados</option>
+              </select>
+            </div>
+          )}
+
+          {(playerSearchQuery ||
+            playerCategoryFilter !== 'ALL' ||
+            selectedTeamFilterId !== 'ALL' ||
+            playerSexFilter !== 'ALL' ||
+            playerStatusFilter !== 'ALL') && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>
+                Mostrando <strong className="text-slate-200">{filteredPlayers.length}</strong> de{' '}
+                {players.length} deportista(s)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTeamFilterId('ALL');
+                  setPlayerCategoryFilter('ALL');
+                  setPlayerSexFilter('ALL');
+                  setPlayerStatusFilter('ALL');
+                  setPlayerSearchQuery('');
+                }}
+                className="font-bold text-sky-400 hover:underline cursor-pointer"
+              >
+                Limpiar todos los filtros
+              </button>
+            </div>
+          )}
+
+          {players.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              Aún no hay jugadores registrados en el backend del piloto.
+            </p>
+          ) : filteredPlayers.length === 0 ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-950 p-6 text-center text-xs text-slate-400 space-y-2">
+              <p>Ningún deportista coincide con los filtros seleccionados.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTeamFilterId('ALL');
+                  setPlayerCategoryFilter('ALL');
+                  setPlayerSexFilter('ALL');
+                  setPlayerStatusFilter('ALL');
+                  setPlayerSearchQuery('');
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-sky-300 cursor-pointer"
+              >
+                Ver todos los deportistas
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="space-y-2.5">
+                {paginatedPlayers.map((p) => {
+                  const ok = p.estadoDeportivo === 'HABILITADO';
+                  const assignedTeam = teamById.get(p.clubId);
+                  const categoryMismatch = Boolean(
+                    assignedTeam &&
+                      assignedTeam.categoriaId.toLowerCase() !== p.categoriaId.toLowerCase()
+                  );
+                  const compatibleTeams = teams.filter(
+                    (t) => t.categoriaId.toLowerCase() === p.categoriaId.toLowerCase()
+                  );
+
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2.5">
+                        {p.fotoDataUrl ? (
+                          <img
+                            src={p.fotoDataUrl}
+                            alt={`${p.nombres} ${p.apellidos}`}
+                            className="h-10 w-10 shrink-0 rounded-xl object-cover border border-[#EFC526]/60"
+                          />
+                        ) : (
+                          <div className="imer-solid-dark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-[#16325C] text-xs font-black text-white">
+                            {`${(p.nombres || '?')[0] || ''}${(p.apellidos || '')[0] || ''}`.toUpperCase()}
                           </div>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            Barrio/Vereda: {t.barrio || 'Rionegro'}
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-black text-white">
+                              {p.nombres} {p.apellidos}
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-200">
+                              #{p.dorsal}
+                              {p.posicion &&
+                              p.posicion !== 'Sin definir' &&
+                              p.posicion !== 'Jugador'
+                                ? ` · ${p.posicion}`
+                                : ''}
+                            </span>
+                            {assignedTeam ? (
+                              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-black text-sky-300">
+                                Equipo: {assignedTeam.nombre} ({assignedTeam.categoriaId})
+                              </span>
+                            ) : (
+                              <span className="rounded border border-amber-500/40 bg-amber-950/35 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                                Sin equipo vinculado ({p.clubNombre || p.clubId})
+                              </span>
+                            )}
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-black ${
+                                ok
+                                  ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'border border-rose-500/40 bg-rose-500/15 text-rose-300'
+                              }`}
+                            >
+                              {p.estadoDeportivo}
+                            </span>
+                          </div>
+
+                          <p className="text-[11px] text-slate-400">
+                            {p.tipoDocumento} {p.numeroDocumento}
+                            {p.sexo ? ` · Sexo: ${p.sexo}` : ''} · Categoría: {p.categoriaId} ({p.edad} años) · EPS: {p.epsEntidad} ({p.epsEstado}) ·{' '}
+                            {p.acudienteTelefono
+                              ? `Tel. acudiente: ${p.acudienteTelefono}`
+                              : 'Sin teléfono de acudiente'}{' '}
+                            · {p.motivoEstado}
                           </p>
+
+                          {categoryMismatch && assignedTeam && (
+                            <p className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/40 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                              <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                              Categoría del deportista ({p.categoriaId}) ≠ equipo ({assignedTeam.categoriaId}) — reasigna a un equipo {p.categoriaId}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-[11px] font-bold text-slate-400">
+                            Equipo asignado:
+                          </label>
+                          <select
+                            value={assignedTeam ? p.clubId : ''}
+                            disabled={busy || compatibleTeams.length === 0}
+                            onChange={(e) =>
+                              void handleQuickAssignPlayerTeam(p, e.target.value)
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                          >
+                            {!assignedTeam && (
+                              <option value="" disabled>
+                                Sin equipo válido — seleccionar...
+                              </option>
+                            )}
+                            {categoryMismatch && assignedTeam && (
+                              <option value={assignedTeam.id} disabled>
+                                ⚠️ {assignedTeam.nombre} ({assignedTeam.categoriaId}) — categoría inválida
+                              </option>
+                            )}
+                            {compatibleTeams.length === 0 ? (
+                              <option value="" disabled>
+                                Sin equipos en {p.categoriaId} — créalo primero
+                              </option>
+                            ) : (
+                              compatibleTeams.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.nombre} ({t.categoriaId})
+                                </option>
+                              ))
+                            )}
+                          </select>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setSelectedTeamFilterId(isFiltered ? 'ALL' : t.id)}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                              isFiltered
-                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
-                            }`}
-                          >
-                            <Users className="h-3 w-3" />
-                            {isFiltered ? 'Viendo nómina' : 'Ver nómina'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditTeam(t)}
+                            onClick={() => handleStartEditPlayer(p)}
                             disabled={busy}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
-                            title="Editar equipo"
+                            title="Editar datos y equipo del deportista"
                           >
                             <Pencil className="h-3 w-3" />
                             Editar
                           </button>
 
-                          {confirmDeleteTeamId === t.id ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleTogglePlayerStatus(p.id, ok ? 'SANCIONADO' : 'HABILITADO')
+                            }
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-black cursor-pointer ${
+                              ok
+                                ? 'bg-rose-600/25 border border-rose-500/40 text-rose-200'
+                                : 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-200'
+                            }`}
+                          >
+                            {ok ? 'Sancionar' : 'Habilitar'}
+                          </button>
+
+                          {confirmDeletePlayerId === p.id ? (
                             <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
                               <span>¿Eliminar?</span>
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleDeleteTeam(t)}
+                                onClick={() => void handleDeletePlayer(p)}
                                 className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
                               >
                                 Sí
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteTeamId(null)}
+                                onClick={() => setConfirmDeletePlayerId(null)}
                                 className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
                               >
                                 No
@@ -1246,10 +1868,10 @@ export const AdminPanelModule: React.FC = () => {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteTeamId(t.id)}
+                              onClick={() => setConfirmDeletePlayerId(p.id)}
                               disabled={busy}
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
-                              title="Eliminar equipo"
+                              title="Eliminar deportista"
                             >
                               <Trash2 className="h-3 w-3" />
                               Eliminar
@@ -1257,269 +1879,40 @@ export const AdminPanelModule: React.FC = () => {
                           )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Registered Athletes & Team Association */}
-            <div className="border-t border-slate-800 pt-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-black text-white">
-                    Deportistas Inscritos ({filteredPlayers.length}
-                    {filteredPlayers.length !== players.length ? ` de ${players.length}` : ''})
-                  </h3>
-                  {selectedTeamFilterId !== 'ALL' && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTeamFilterId('ALL')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                      Mostrar todos
-                    </button>
-                  )}
-                </div>
-
-                {players.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={selectedTeamFilterId}
-                      onChange={(e) => setSelectedTeamFilterId(e.target.value)}
-                      className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                      aria-label="Filtrar deportistas por equipo"
-                    >
-                      <option value="ALL">Todos los equipos ({players.length})</option>
-                      {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.nombre} ({t.categoriaId}) — {playerCountByTeamId.get(t.id) || 0}
-                        </option>
-                      ))}
-                      {unassignedPlayersCount > 0 && (
-                        <option value="UNASSIGNED">
-                          Sin equipo válido ({unassignedPlayersCount})
-                        </option>
-                      )}
-                    </select>
-
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={playerSearchQuery}
-                        onChange={(e) => setPlayerSearchQuery(e.target.value)}
-                        placeholder="Buscar nombre, doc o #..."
-                        className="w-44 sm:w-52 rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1.5 text-xs text-white"
-                      />
                     </div>
-                  </div>
-                )}
+                  );
+                })}
               </div>
 
-              {players.length === 0 ? (
-                <p className="text-xs text-slate-400">
-                  Aún no hay jugadores registrados en el backend del piloto.
-                </p>
-              ) : filteredPlayers.length === 0 ? (
-                <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400 space-y-2">
-                  <p>Ningún deportista coincide con el filtro actual.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedTeamFilterId('ALL');
-                      setPlayerSearchQuery('');
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-bold text-sky-300 cursor-pointer"
-                  >
-                    Limpiar filtros
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5 max-h-[28rem] overflow-auto pr-1">
-                  {filteredPlayers.map((p) => {
-                    const ok = p.estadoDeportivo === 'HABILITADO';
-                    const assignedTeam = teamById.get(p.clubId);
-                    const categoryMismatch = Boolean(
-                      assignedTeam &&
-                        assignedTeam.categoriaId.toLowerCase() !== p.categoriaId.toLowerCase()
-                    );
-                    const compatibleTeams = teams.filter(
-                      (t) => t.categoriaId.toLowerCase() === p.categoriaId.toLowerCase()
-                    );
-
-                    return (
-                      <div
-                        key={p.id}
-                        className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs space-y-2.5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2.5">
-                          {p.fotoDataUrl ? (
-                            <img
-                              src={p.fotoDataUrl}
-                              alt={`${p.nombres} ${p.apellidos}`}
-                              className="h-10 w-10 shrink-0 rounded-xl object-cover border border-[#EFC526]/60"
-                            />
-                          ) : (
-                            <div className="imer-solid-dark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-[#16325C] text-xs font-black text-white">
-                              {`${(p.nombres || '?')[0] || ''}${(p.apellidos || '')[0] || ''}`.toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-black text-white">
-                                {p.nombres} {p.apellidos}
-                              </span>
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-200">
-                                #{p.dorsal}
-                                {p.posicion &&
-                                p.posicion !== 'Sin definir' &&
-                                p.posicion !== 'Jugador'
-                                  ? ` · ${p.posicion}`
-                                  : ''}
-                              </span>
-                              {assignedTeam ? (
-                                <span className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-black text-sky-300">
-                                  Equipo: {assignedTeam.nombre} ({assignedTeam.categoriaId})
-                                </span>
-                              ) : (
-                                <span className="rounded border border-amber-500/40 bg-amber-950/35 px-2 py-0.5 text-[10px] font-black text-amber-200">
-                                  Sin equipo vinculado ({p.clubNombre || p.clubId})
-                                </span>
-                              )}
-                              <span
-                                className={`rounded px-2 py-0.5 text-[10px] font-black ${
-                                  ok
-                                    ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                    : 'border border-rose-500/40 bg-rose-500/15 text-rose-300'
-                                }`}
-                              >
-                                {p.estadoDeportivo}
-                              </span>
-                            </div>
-
-                            <p className="text-[11px] text-slate-400">
-                              {p.tipoDocumento} {p.numeroDocumento} · Categoría: {p.categoriaId} ({p.edad} años) · EPS: {p.epsEntidad} ({p.epsEstado}) ·{' '}
-                              {p.acudienteTelefono
-                                ? `Tel. acudiente: ${p.acudienteTelefono}`
-                                : 'Sin teléfono de acudiente'}{' '}
-                              · {p.motivoEstado}
-                            </p>
-
-                            {categoryMismatch && assignedTeam && (
-                              <p className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/40 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
-                                <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
-                                Categoría del deportista ({p.categoriaId}) ≠ equipo ({assignedTeam.categoriaId}) — reasigna a un equipo {p.categoriaId}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <label className="text-[11px] font-bold text-slate-400">
-                              Equipo asignado:
-                            </label>
-                            <select
-                              value={assignedTeam ? p.clubId : ''}
-                              disabled={busy || compatibleTeams.length === 0}
-                              onChange={(e) =>
-                                void handleQuickAssignPlayerTeam(p, e.target.value)
-                              }
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60"
-                            >
-                              {!assignedTeam && (
-                                <option value="" disabled>
-                                  Sin equipo válido — seleccionar...
-                                </option>
-                              )}
-                              {categoryMismatch && assignedTeam && (
-                                <option value={assignedTeam.id} disabled>
-                                  ⚠️ {assignedTeam.nombre} ({assignedTeam.categoriaId}) — categoría inválida
-                                </option>
-                              )}
-                              {compatibleTeams.length === 0 ? (
-                                <option value="" disabled>
-                                  Sin equipos en {p.categoriaId} — créalo primero
-                                </option>
-                              ) : (
-                                compatibleTeams.map((t) => (
-                                  <option key={t.id} value={t.id}>
-                                    {t.nombre} ({t.categoriaId})
-                                  </option>
-                                ))
-                              )}
-                            </select>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditPlayer(p)}
-                              disabled={busy}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
-                              title="Editar datos y equipo del deportista"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              Editar
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                handleTogglePlayerStatus(p.id, ok ? 'SANCIONADO' : 'HABILITADO')
-                              }
-                              className={`rounded-lg px-2.5 py-1 text-[11px] font-black cursor-pointer ${
-                                ok
-                                  ? 'bg-rose-600/25 border border-rose-500/40 text-rose-200'
-                                  : 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-200'
-                              }`}
-                            >
-                              {ok ? 'Sancionar' : 'Habilitar'}
-                            </button>
-
-                            {confirmDeletePlayerId === p.id ? (
-                              <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-200">
-                                <span>¿Eliminar?</span>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleDeletePlayer(p)}
-                                  className="rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white cursor-pointer"
-                                >
-                                  Sí
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeletePlayerId(null)}
-                                  className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeletePlayerId(p.id)}
-                                disabled={busy}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-300 cursor-pointer"
-                                title="Eliminar deportista"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                Eliminar
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+              {totalPlayerPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3 text-xs text-slate-400">
+                  <span>
+                    Página <strong className="text-white">{safePlayerPage}</strong> de{' '}
+                    <strong className="text-white">{totalPlayerPages}</strong> ({filteredPlayers.length}{' '}
+                    deportistas)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePlayerPage <= 1}
+                      onClick={() => setPlayerPage((p) => Math.max(1, p - 1))}
+                      className="rounded-lg border border-slate-700 bg-slate-950 hover:border-sky-400 disabled:opacity-40 px-3 py-1 text-[11px] font-bold text-slate-200 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Anterior
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePlayerPage >= totalPlayerPages}
+                      onClick={() => setPlayerPage((p) => Math.min(totalPlayerPages, p + 1))}
+                      className="rounded-lg border border-slate-700 bg-slate-950 hover:border-sky-400 disabled:opacity-40 px-3 py-1 text-[11px] font-bold text-slate-200 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Siguiente
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1527,10 +1920,24 @@ export const AdminPanelModule: React.FC = () => {
       {subTab === 'partidos' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <form
-            onSubmit={handleCreateMatch}
+            onSubmit={handleSaveMatch}
             className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
           >
-            <h3 className="text-sm font-black text-white">Programar Partido Piloto</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white">
+                {editingMatchId ? 'Editar Partido Programado' : 'Programar Partido Piloto'}
+              </h3>
+              {editingMatchId && (
+                <button
+                  type="button"
+                  onClick={resetMatchForm}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                  Cancelar
+                </button>
+              )}
+            </div>
             <select
               value={matchCategoria}
               onChange={(e) => setMatchCategoria(e.target.value)}
@@ -1603,36 +2010,150 @@ export const AdminPanelModule: React.FC = () => {
               placeholder="Árbitro asignado"
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
             />
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              Programar Partido
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+              >
+                {editingMatchId ? <CheckCircle2 className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                {editingMatchId ? 'Guardar Cambios' : 'Programar Partido'}
+              </button>
+              {editingMatchId && (
+                <button
+                  type="button"
+                  onClick={resetMatchForm}
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
           </form>
 
-          <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-2.5">
-            <h3 className="text-sm font-black text-white">Partidos en el Sistema ({matches.length})</h3>
-            {matches.map((m) => (
-              <div
-                key={m.id}
-                className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs flex flex-wrap items-center justify-between gap-2"
-              >
-                <div>
-                  <p className="font-black text-white">
-                    {m.localTeamNombre} ({m.golesLocal}) vs ({m.golesVisitante}) {m.visitorTeamNombre}
-                  </p>
-                  <p className="text-slate-400">
-                    {m.categoriaId} · {m.fechaTorneo} · {m.venueNombre} · Árbitro: {m.arbitroNombre}
-                  </p>
+          <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white">Partidos en el Sistema ({matches.length})</h3>
+              {matches.length > 3 && (
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={matchListSearch}
+                    onChange={(e) => setMatchListSearch(e.target.value)}
+                    placeholder="Buscar equipo, categoría, cancha..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-7 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                  />
+                  {matchListSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMatchListSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-                <span className="rounded-lg bg-slate-800 px-2.5 py-1 font-mono font-bold text-[#EFC526]">
-                  {m.estado}
-                </span>
-              </div>
-            ))}
+              )}
+            </div>
+
+            {matches
+              .filter((m) => {
+                const q = matchListSearch.trim().toLowerCase();
+                if (!q) return true;
+                return `${m.categoriaId} ${m.localTeamNombre} ${m.visitorTeamNombre} ${m.venueNombre} ${m.arbitroNombre} ${m.fechaTorneo} ${m.estado}`
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .map((m) => {
+                const isEditing = editingMatchId === m.id;
+                const isConfirmingDelete = confirmDeleteMatchId === m.id;
+                const isSealed = Boolean(m.acta?.firmada);
+                const locked = isMatchLocked(m);
+                const dt = formatAdminMatchDate(m.scheduledAtISO);
+                return (
+                  <div
+                    key={m.id}
+                    className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+                      isEditing
+                        ? 'border-sky-500 bg-sky-950/25'
+                        : 'border-slate-800 bg-slate-950'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-black text-white">
+                          {m.localTeamNombre} ({m.golesLocal}) vs ({m.golesVisitante}){' '}
+                          {m.visitorTeamNombre}
+                        </p>
+                        <p className="text-slate-400">
+                          {m.categoriaId} · {m.fechaTorneo}
+                          {dt ? ` · ${dt}` : ''} · {m.venueNombre} · Árbitro: {m.arbitroNombre}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-lg bg-slate-800 px-2.5 py-1 font-mono font-bold text-[#EFC526]">
+                          {m.estado}
+                          {isSealed ? ' · ACTA ✓' : ''}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy || locked}
+                          onClick={() => handleStartEditMatch(m)}
+                          title={
+                            locked
+                              ? 'Solo se pueden editar partidos PROGRAMADO que aún no han iniciado'
+                              : 'Editar partido'
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2 py-1 text-[11px] font-bold text-slate-200 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || locked}
+                          onClick={() =>
+                            setConfirmDeleteMatchId(isConfirmingDelete ? null : m.id)
+                          }
+                          title={
+                            locked
+                              ? 'Solo se pueden eliminar partidos PROGRAMADO que aún no han iniciado'
+                              : 'Eliminar partido'
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/40 hover:bg-rose-900/60 px-2 py-1 text-[11px] font-bold text-rose-300 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Eliminar
+                        </button>
+                      </div>
+                    </div>
+
+                    {isConfirmingDelete && !locked && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/45 bg-rose-950/50 px-3 py-2 text-[11px] text-rose-100">
+                        <span>¿Confirmas eliminar este partido programado?</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteMatch(m)}
+                            className="rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white cursor-pointer"
+                          >
+                            Sí, eliminar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMatchId(null)}
+                            className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}
@@ -1654,9 +2175,69 @@ export const AdminPanelModule: React.FC = () => {
                     <span className="font-mono text-[10px] text-emerald-400">{a.acta.hashActa}</span>
                   </div>
                   <p className="text-slate-400">
-                    {a.venueNombre} · Árbitro: {a.arbitroNombre} · Puntualidad {a.acta.arbitroPuntualidad}/5 · Imparcialidad {a.acta.arbitroImparcialidad}/5 · Trato {a.acta.arbitroTratoPedagogico}/5
+                    {a.venueNombre} · Árbitro Central:{' '}
+                    <strong className="text-slate-200">
+                      {a.acta.firmanteArbitro || a.arbitroNombre}
+                    </strong>
+                    {a.acta.firmantePlanillero ? (
+                      <>
+                        {' · '}Planillero / Mesa:{' '}
+                        <strong className="text-slate-200">{a.acta.firmantePlanillero}</strong>
+                      </>
+                    ) : null}
                   </p>
-                  <p className="text-slate-300 italic">"{a.acta.observacionesArbitro}"</p>
+                  <p className="text-slate-400">
+                    Veeduría arbitral: Puntualidad {a.acta.arbitroPuntualidad}/5 · Imparcialidad{' '}
+                    {a.acta.arbitroImparcialidad}/5 · Trato {a.acta.arbitroTratoPedagogico}/5
+                    {a.acta.firmanteDelegadoLocal || a.acta.firmanteDelegadoVisitante
+                      ? ` · Delegados: ${a.acta.firmanteDelegadoLocal || '—'} / ${
+                          a.acta.firmanteDelegadoVisitante || '—'
+                        }`
+                      : ''}
+                  </p>
+                  <p className="text-slate-300 italic">
+                    {a.acta.observacionesArbitro
+                      ? `"${a.acta.observacionesArbitro}"`
+                      : 'Sin observaciones adicionales.'}
+                  </p>
+                  {(a.acta.firmaPlanilleroDataUrl || a.acta.firmaDataUrl) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
+                      {a.acta.firmaPlanilleroDataUrl && (
+                        <div className="space-y-1">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Firma Planillero / Mesa ({a.acta.firmantePlanillero || 'Mesa de Control'})
+                          </span>
+                          <div
+                            className="rounded-lg border border-slate-300 p-2 flex items-center justify-center"
+                            style={{ backgroundColor: '#ffffff' }}
+                          >
+                            <img
+                              src={a.acta.firmaPlanilleroDataUrl}
+                              alt={`Firma planillero ${a.acta.firmantePlanillero || ''}`}
+                              className="max-h-16 object-contain"
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {a.acta.firmaDataUrl && (
+                        <div className="space-y-1">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Firma Árbitro Central ({a.acta.firmanteArbitro || a.arbitroNombre})
+                          </span>
+                          <div
+                            className="rounded-lg border border-slate-300 p-2 flex items-center justify-center"
+                            style={{ backgroundColor: '#ffffff' }}
+                          >
+                            <img
+                              src={a.acta.firmaDataUrl}
+                              alt={`Firma árbitro ${a.acta.firmanteArbitro || a.arbitroNombre}`}
+                              className="max-h-16 object-contain"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1800,14 +2381,22 @@ export const AdminPanelModule: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditPhotoCameraOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#16325C] hover:bg-blue-900 px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-[#EFC526]" />
+                    Tomar foto
+                  </button>
                   <button
                     type="button"
                     onClick={() => editPhotoInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-[#EFC526] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                   >
-                    <Camera className="h-3.5 w-3.5 text-[#EFC526]" />
-                    Subir / Cambiar foto
+                    <Upload className="h-3.5 w-3.5 text-sky-400" />
+                    Subir archivo
                   </button>
                   {editPlayerFotoDataUrl && (
                     <button
@@ -1852,7 +2441,7 @@ export const AdminPanelModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="mb-1 block text-[11px] font-bold text-slate-400">
                     Tipo Documento
@@ -1891,6 +2480,23 @@ export const AdminPanelModule: React.FC = () => {
                     onChange={(e) => setEditPlayerFechaNac(e.target.value)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
                   />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Sexo (según documento)
+                  </label>
+                  <select
+                    value={editPlayerSexo}
+                    onChange={(e) =>
+                      setEditPlayerSexo(e.target.value as '' | 'M' | 'F' | 'NB')
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">Sin especificar</option>
+                    <option value="F">Femenino (F)</option>
+                    <option value="M">Masculino (M)</option>
+                    <option value="NB">No binario (NB)</option>
+                  </select>
                 </div>
               </div>
 
@@ -2069,6 +2675,31 @@ export const AdminPanelModule: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-[11px] font-bold text-slate-400">
+                    Documento Acudiente / Titular
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={editPlayerAcudienteTipoDoc}
+                      onChange={(e) => setEditPlayerAcudienteTipoDoc(e.target.value)}
+                      className="w-20 rounded-xl border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"
+                    >
+                      {['CC', 'CE', 'PPT', 'TI'].map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Ej. 70555888"
+                      value={editPlayerAcudienteNumDoc}
+                      onChange={(e) => setEditPlayerAcudienteNumDoc(e.target.value)}
+                      className="flex-1 min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-400">
                     Nombre Acudiente / Titular
                   </label>
                   <input
@@ -2078,7 +2709,7 @@ export const AdminPanelModule: React.FC = () => {
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-bold text-slate-400">
                     Teléfono / WhatsApp Acudiente *
                   </label>
@@ -2093,6 +2724,52 @@ export const AdminPanelModule: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {editingPlayer && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-emerald-300 flex items-center gap-1.5">
+                      <Shield className="h-3.5 w-3.5 text-emerald-400" />
+                      Constancia Ley 1581 (Habeas Data)
+                    </span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                      {editingPlayer.habeasDataMetodo || 'REGISTRO_DIGITAL'}
+                    </span>
+                  </div>
+                  <p className="text-slate-400">
+                    Aceptado por: <strong className="text-white">{editingPlayer.habeasDataAcceptedBy || editingPlayer.acudienteNombre}</strong>
+                    {editingPlayer.habeasDataAcceptedAtISO ? ` · ${editingPlayer.habeasDataAcceptedAtISO}` : ''}
+                  </p>
+                  {editingPlayer.habeasDataWhatsappConfirmedAtISO && (
+                    <p className="text-emerald-300 font-semibold">
+                      ✅ Confirmado por WhatsApp (
+                      {editingPlayer.habeasDataWhatsappPhone &&
+                      /^\d{10,15}$/.test(editingPlayer.habeasDataWhatsappPhone.trim())
+                        ? `+${editingPlayer.habeasDataWhatsappPhone.trim()}`
+                        : `ID ${editingPlayer.habeasDataWhatsappPhone || 'WhatsApp'}`}
+                      ) · ID Meta:{' '}
+                      <span className="font-mono">{editingPlayer.habeasDataWhatsappMessageId || 'OK'}</span>
+                    </p>
+                  )}
+                  {editingPlayer.habeasDataFirmaDataUrl && (
+                    <div
+                      className="inline-flex rounded-lg border border-slate-300 p-1.5"
+                      style={{ backgroundColor: '#ffffff' }}
+                    >
+                      <img
+                        src={editingPlayer.habeasDataFirmaDataUrl}
+                        alt="Firma manuscrita de autorización Ley 1581"
+                        className="h-14 w-auto object-contain"
+                      />
+                    </div>
+                  )}
+                  {editingPlayer.habeasDataFirmaHash && (
+                    <p className="font-mono text-[10px] text-slate-400 truncate">
+                      Sello SHA-256: {editingPlayer.habeasDataFirmaHash}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {!isEditPhoneValid && (
                 <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200 flex items-start gap-2">
@@ -2167,6 +2844,13 @@ export const AdminPanelModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      <CameraCaptureModal
+        isOpen={editPhotoCameraOpen}
+        mode="PORTRAIT"
+        onClose={() => setEditPhotoCameraOpen(false)}
+        onConfirm={handleEditPhotoCameraConfirm}
+      />
     </div>
   );
 };
