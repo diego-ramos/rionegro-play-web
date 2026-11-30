@@ -61,10 +61,16 @@ async function saveOfflineAuthCredential(
   pin: string,
   session: AuthSession
 ): Promise<void> {
-  const salt =
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  let salt: string;
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    salt = crypto.randomUUID();
+  } else if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    salt = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    salt = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  }
   const pinHash = await sha256Hex(`${salt}|${session.role}|${pin}`);
   const expiresAtMs =
     session.expiresAtMs ||

@@ -907,6 +907,14 @@ export const AdminPanelModule: React.FC = () => {
 
   const handleSaveMatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!matchLocalId || !matchVisitorId || !matchVenueId) {
+      setErrorMsg('Selecciona equipo local, equipo visitante y escenario GPS antes de guardar el partido.');
+      return;
+    }
+    if (matchLocalId === matchVisitorId) {
+      setErrorMsg('El equipo local y el equipo visitante no pueden ser el mismo.');
+      return;
+    }
     const payload = {
       categoriaId: matchCategoria,
       localTeamId: matchLocalId,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
@@ -95,9 +95,12 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
 }) => {
   const [remoteSession, setRemoteSession] = useState<CreateConsentSessionResponse | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [manualPolling, setManualPolling] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [confirmedHash, setConfirmedHash] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const activeSessionKeyRef = useRef<string>('');
+  activeSessionKeyRef.current = remoteSession ? `${method}:${remoteSession.sessionId}` : '';
   const [copiedLink, setCopiedLink] = useState(false);
 
   const normalizedGuardianDoc = acudienteNumDoc.replace(/[^0-9A-Za-z]/g, '');
@@ -128,6 +131,37 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
   const isWaConfirmed = method === 'WHATSAPP_24H' && Boolean(consentSessionId && waPreAuthConfirmed);
   const isRemoteCompleted = isQrSigned || isWaConfirmed;
 
+  const applyRemoteStatus = useCallback(
+    (
+      sessionId: string,
+      targetMethod: HabeasDataMethod,
+      st: Awaited<ReturnType<typeof apiClient.getConsentSessionStatus>>
+    ) => {
+      if (activeSessionKeyRef.current !== `${targetMethod}:${sessionId}`) {
+        return;
+      }
+      if (st.status === 'SIGNED') {
+        if (targetMethod === 'FIRMA_QR_MOVIL' && st.firmaDataUrl) {
+          setConfirmedHash(st.firmaHash || 'OK');
+          onQrSigned(sessionId, st.firmaDataUrl, st.firmaHash || '');
+          onAcceptedChange(true);
+        } else if (targetMethod === 'WHATSAPP_24H' && st.whatsappPhone) {
+          setConfirmedHash(st.firmaHash || 'OK');
+          onWhatsappPreAuthorized(
+            sessionId,
+            st.whatsappPhone,
+            st.whatsappMessageId || 'OK',
+            st.firmaHash || ''
+          );
+          onAcceptedChange(true);
+        }
+      } else if (st.expired) {
+        setSessionExpired(true);
+      }
+    },
+    [onAcceptedChange, onQrSigned, onWhatsappPreAuthorized]
+  );
+
   // Poll active remote pre-authorization session (mobile canvas OR WhatsApp AUTORIZO)
   useEffect(() => {
     if (!isRemoteMethod || !remoteSession || isRemoteCompleted || sessionExpired) {
@@ -135,28 +169,13 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
     }
 
     let cancelled = false;
+    const sessionId = remoteSession.sessionId;
+    const currentMethod = method;
     const poll = async () => {
       try {
-        const st = await apiClient.getConsentSessionStatus(remoteSession.sessionId);
+        const st = await apiClient.getConsentSessionStatus(sessionId);
         if (cancelled) return;
-        if (st.status === 'SIGNED') {
-          if (method === 'FIRMA_QR_MOVIL' && st.firmaDataUrl) {
-            setConfirmedHash(st.firmaHash || 'OK');
-            onQrSigned(remoteSession.sessionId, st.firmaDataUrl, st.firmaHash || '');
-            onAcceptedChange(true);
-          } else if (method === 'WHATSAPP_24H' && st.whatsappPhone) {
-            setConfirmedHash(st.firmaHash || 'OK');
-            onWhatsappPreAuthorized(
-              remoteSession.sessionId,
-              st.whatsappPhone,
-              st.whatsappMessageId || 'OK',
-              st.firmaHash || ''
-            );
-            onAcceptedChange(true);
-          }
-        } else if (st.expired) {
-          setSessionExpired(true);
-        }
+        applyRemoteStatus(sessionId, currentMethod, st);
       } catch {
         // Ignore transient network poll failures
       }
@@ -173,9 +192,7 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
     remoteSession,
     isRemoteCompleted,
     sessionExpired,
-    onQrSigned,
-    onWhatsappPreAuthorized,
-    onAcceptedChange,
+    applyRemoteStatus,
   ]);
 
   const handleGenerateSession = async (targetChannel: 'FIRMA_QR_MOVIL' | 'WHATSAPP_24H') => {
@@ -213,32 +230,20 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
   };
 
   const handleManualPoll = async () => {
-    if (!remoteSession) return;
+    if (!remoteSession || manualPolling) return;
+    const sessionId = remoteSession.sessionId;
+    const currentMethod = method;
     setSessionError(null);
+    setManualPolling(true);
     try {
-      const st = await apiClient.getConsentSessionStatus(remoteSession.sessionId);
-      if (st.status === 'SIGNED') {
-        if (method === 'FIRMA_QR_MOVIL' && st.firmaDataUrl) {
-          setConfirmedHash(st.firmaHash || 'OK');
-          onQrSigned(remoteSession.sessionId, st.firmaDataUrl, st.firmaHash || '');
-          onAcceptedChange(true);
-        } else if (method === 'WHATSAPP_24H' && st.whatsappPhone) {
-          setConfirmedHash(st.firmaHash || 'OK');
-          onWhatsappPreAuthorized(
-            remoteSession.sessionId,
-            st.whatsappPhone,
-            st.whatsappMessageId || 'OK',
-            st.firmaHash || ''
-          );
-          onAcceptedChange(true);
-        }
-      } else if (st.expired) {
-        setSessionExpired(true);
-      }
+      const st = await apiClient.getConsentSessionStatus(sessionId);
+      applyRemoteStatus(sessionId, currentMethod, st);
     } catch (err: unknown) {
       setSessionError(
         err instanceof Error ? err.message : 'Error consultando el estado de la autorización.'
       );
+    } finally {
+      setManualPolling(false);
     }
   };
 
@@ -385,10 +390,11 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <button
                     type="button"
+                    disabled={manualPolling}
                     onClick={handleManualPoll}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#009FE3] hover:bg-sky-400 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#009FE3] hover:bg-sky-400 disabled:opacity-60 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
                   >
-                    <RefreshCw className="h-3 w-3" />
+                    <RefreshCw className={`h-3 w-3 ${manualPolling ? 'animate-spin' : ''}`} />
                     Verificar firma
                   </button>
                   <button
@@ -507,10 +513,11 @@ export const HabeasConsentSection: React.FC<HabeasConsentSectionProps> = ({
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <button
                     type="button"
+                    disabled={manualPolling}
                     onClick={handleManualPoll}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#009FE3] hover:bg-sky-400 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#009FE3] hover:bg-sky-400 disabled:opacity-60 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
                   >
-                    <RefreshCw className="h-3 w-3" />
+                    <RefreshCw className={`h-3 w-3 ${manualPolling ? 'animate-spin' : ''}`} />
                     Verificar WhatsApp
                   </button>
                   <a

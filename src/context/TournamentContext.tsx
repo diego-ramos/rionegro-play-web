@@ -1018,7 +1018,12 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             clientTimestampISO: e.clientTimestampISO,
           })),
         });
-        events.forEach((e) => syncedIds.add(e.clientEventId));
+        const matchSyncedIds = new Set<string>();
+        events.forEach((e) => {
+          syncedIds.add(e.clientEventId);
+          matchSyncedIds.add(e.clientEventId);
+        });
+        setOfflineQueue((prev) => prev.filter((e) => !matchSyncedIds.has(e.clientEventId)));
         setMatches((prev) => prev.map((m) => (m.id === mId ? res.match : m)));
         setOfflinePack((prev) => ({
           ...prev,
@@ -1035,7 +1040,6 @@ export const TournamentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
 
-      setOfflineQueue((prev) => prev.filter((e) => !syncedIds.has(e.clientEventId)));
       setBackendConnected(true);
       setSyncStatus('IDLE');
       setLastSyncLatencyMs(Math.max(15, Math.round(performance.now() - t0)));

@@ -1265,7 +1265,10 @@ export const RefereeConsoleModule: React.FC = () => {
                       min={1}
                       max={5}
                       value={f.val}
-                      onChange={(e) => f.set(Number(e.target.value))}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        f.set(Number.isFinite(n) ? Math.min(5, Math.max(1, Math.round(n))) : 1);
+                      }}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                     />
                   </div>
@@ -1291,7 +1294,10 @@ export const RefereeConsoleModule: React.FC = () => {
                         min={1}
                         max={5}
                         value={f.val}
-                        onChange={(e) => f.set(Number(e.target.value))}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          f.set(Number.isFinite(n) ? Math.min(5, Math.max(1, Math.round(n))) : 1);
+                        }}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                       />
                     </div>

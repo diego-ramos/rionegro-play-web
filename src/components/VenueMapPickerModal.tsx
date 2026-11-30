@@ -472,8 +472,13 @@ export const VenueMapPickerModal: React.FC<VenueMapPickerModalProps> = ({
     return () => {
       cancelled = true;
       unsubscribeAuth();
+      const gEvent = (window as unknown as { google?: { maps?: { event?: { clearInstanceListeners?: (inst: unknown) => void } } } }).google?.maps?.event;
       if (gMarkerRef.current) {
+        gEvent?.clearInstanceListeners?.(gMarkerRef.current);
         gMarkerRef.current.setMap(null);
+      }
+      if (gMapRef.current) {
+        gEvent?.clearInstanceListeners?.(gMapRef.current);
       }
       gMapRef.current = null;
       gMarkerRef.current = null;
@@ -489,7 +494,7 @@ export const VenueMapPickerModal: React.FC<VenueMapPickerModalProps> = ({
     if (!isOpen || engine !== 'leaflet' || !mapContainerRef.current) return;
 
     const container = mapContainerRef.current;
-    container.innerHTML = '';
+    container.replaceChildren();
 
     const map = L.map(container, {
       center: [selectedLatRef.current, selectedLngRef.current],
@@ -564,7 +569,9 @@ export const VenueMapPickerModal: React.FC<VenueMapPickerModalProps> = ({
 
     // Ensure proper tile layout after modal animation
     const resizeTimer = window.setTimeout(() => {
-      map.invalidateSize();
+      if (leafletMapRef.current === map) {
+        map.invalidateSize();
+      }
     }, 150);
 
     setEngineReadyTick((n) => n + 1);

@@ -215,10 +215,8 @@ export async function mergeDocumentSides(
   const maxWidth = options.maxWidth ?? 1400;
   const initialQuality = options.quality ?? 0.85;
 
-  const [frontImg, backImg] = await Promise.all([
-    loadImageElement(frontDataUrl),
-    loadImageElement(backDataUrl),
-  ]);
+  const frontImg = await loadImageElement(frontDataUrl);
+  const backImg = await loadImageElement(backDataUrl);
 
   const fW = frontImg.naturalWidth || frontImg.width;
   const fH = frontImg.naturalHeight || frontImg.height;
