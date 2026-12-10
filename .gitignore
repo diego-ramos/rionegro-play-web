@@ -39,3 +39,6 @@ Thumbs.db
 
 # Local documentation & negotiation files
 Docs/
+
+# Firebase CLI deploy cache
+.firebase/
