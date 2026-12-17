@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Navigation,
   Radio,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -27,6 +28,33 @@ import {
   BackendPublicMatchSummary,
 } from '../types/rionegroPlay';
 import { whatsappPresetLinks } from '../utils/whatsappLinks';
+import {
+  compareMatchesForListing,
+  formatColombiaDateOption,
+  formatColombiaShortDateTime,
+  getColombiaDateKey,
+  isLiveState,
+  matchesStatusFilter,
+  MatchStatusFilter,
+  normalizeSearch,
+} from '../utils/matchFilters';
+
+/** Vista mínima (sin PII) de un partido para el buscador del tablero público. */
+interface BoardSearchItem {
+  matchId: string;
+  categoriaId: string;
+  localTeamNombre: string;
+  visitorTeamNombre: string;
+  venueNombre: string;
+  arbitroNombre: string;
+  fechaTorneo: string;
+  scheduledAtISO: string;
+  estado: string;
+  golesLocal: number;
+  golesVisitante: number;
+}
+
+const MAX_SEARCH_RESULTS = 30;
 
 function formatEventDisplayName(tipo: string): string {
   switch (tipo.trim().toUpperCase()) {
@@ -216,6 +244,10 @@ export const PublicBoardModule: React.FC = () => {
   const [unreadCategories, setUnreadCategories] = useState<Set<string>>(() => new Set());
   const [expandedMatchIds, setExpandedMatchIds] = useState<Set<string>>(() => new Set());
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
+  const [boardSearch, setBoardSearch] = useState('');
+  const [boardDateFilter, setBoardDateFilter] = useState('');
+  const [boardStatusFilter, setBoardStatusFilter] = useState<MatchStatusFilter>('ALL');
+  const [pendingFocusMatchId, setPendingFocusMatchId] = useState<string | null>(null);
   const selectedCategoriaRef = useRef(selectedCategoria);
   selectedCategoriaRef.current = selectedCategoria;
   const lastHandledPulseTsRef = useRef<number>(0);
@@ -299,8 +331,137 @@ export const PublicBoardModule: React.FC = () => {
     return () => clearTimeout(timer);
   }, [categoryPulse]);
 
+  // ---- Buscador (equipo, categoría, cancha, árbitro, fecha) ----
+  // Usa la lista pública de partidos de todas las categorías (GET /api/matches) y,
+  // si no está disponible, cae a la programación de la categoría actual del tablero.
+  const searchPool = useMemo<BoardSearchItem[]>(() => {
+    if (matches.length > 0) {
+      return matches.map((m) => ({
+        matchId: m.id,
+        categoriaId: m.categoriaId,
+        localTeamNombre: m.localTeamNombre,
+        visitorTeamNombre: m.visitorTeamNombre,
+        venueNombre: m.venueNombre,
+        arbitroNombre: m.arbitroNombre,
+        fechaTorneo: m.fechaTorneo,
+        scheduledAtISO: m.scheduledAtISO,
+        estado: m.estado,
+        golesLocal: m.golesLocal,
+        golesVisitante: m.golesVisitante,
+      }));
+    }
+    return publicBoard.programacion.map((m) => ({
+      matchId: m.matchId,
+      categoriaId: publicBoard.categoriaId,
+      localTeamNombre: m.localTeamNombre,
+      visitorTeamNombre: m.visitorTeamNombre,
+      venueNombre: m.venueNombre,
+      arbitroNombre: m.arbitroNombre,
+      fechaTorneo: m.fechaTorneo,
+      scheduledAtISO: m.scheduledAtISO,
+      estado: m.estado,
+      golesLocal: m.golesLocal,
+      golesVisitante: m.golesVisitante,
+    }));
+  }, [matches, publicBoard.programacion, publicBoard.categoriaId]);
+
+  const todayDateKey = useMemo(() => getColombiaDateKey(new Date().toISOString()), []);
+
+  const searchDates = useMemo(() => {
+    const counts = new Map<string, number>();
+    searchPool.forEach((m) => {
+      const key = getColombiaDateKey(m.scheduledAtISO);
+      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateKey, count]) => ({
+        dateKey,
+        count,
+        label: formatColombiaDateOption(dateKey, todayDateKey),
+      }));
+  }, [searchPool, todayDateKey]);
+
+  const searchStatusCounts = useMemo(() => {
+    let live = 0;
+    let scheduled = 0;
+    let finished = 0;
+    searchPool.forEach((m) => {
+      if (isLiveState(m.estado)) live++;
+      else if (m.estado === 'PROGRAMADO') scheduled++;
+      else finished++;
+    });
+    return { live, scheduled, finished };
+  }, [searchPool]);
+
+  const hasBoardFilters = Boolean(
+    boardSearch.trim() || boardDateFilter || boardStatusFilter !== 'ALL'
+  );
+
+  const searchResults = useMemo(() => {
+    if (!hasBoardFilters) return [];
+    const q = normalizeSearch(boardSearch);
+    return searchPool
+      .filter((m) => {
+        if (boardDateFilter && getColombiaDateKey(m.scheduledAtISO) !== boardDateFilter) {
+          return false;
+        }
+        if (!matchesStatusFilter(m.estado, boardStatusFilter)) return false;
+        if (q) {
+          const haystack = normalizeSearch(
+            `${m.categoriaId} ${m.localTeamNombre} ${m.visitorTeamNombre} ${m.venueNombre} ${m.arbitroNombre} ${m.fechaTorneo}`
+          );
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(compareMatchesForListing);
+  }, [searchPool, hasBoardFilters, boardSearch, boardDateFilter, boardStatusFilter]);
+
+  const clearBoardFilters = () => {
+    setBoardSearch('');
+    setBoardDateFilter('');
+    setBoardStatusFilter('ALL');
+  };
+
+  const openSearchResult = (item: BoardSearchItem) => {
+    if (item.categoriaId.toLowerCase() !== selectedCategoria.toLowerCase()) {
+      // Cambia de categoría y abre la vista enfocada cuando llegue su tablero.
+      setPendingFocusMatchId(item.matchId);
+      setSelectedCategoria(item.categoriaId);
+    } else {
+      setFocusedMatchId(item.matchId);
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingFocusMatchId) return;
+    if (publicBoard.categoriaId.toLowerCase() !== selectedCategoria.toLowerCase()) return;
+    const found =
+      publicBoard.partidosEnVivo.some((m) => m.matchId === pendingFocusMatchId) ||
+      publicBoard.programacion.some((m) => m.matchId === pendingFocusMatchId);
+    if (found) {
+      setFocusedMatchId(pendingFocusMatchId);
+      setPendingFocusMatchId(null);
+    }
+  }, [pendingFocusMatchId, publicBoard, selectedCategoria]);
+
   const liveMatches = publicBoard.partidosEnVivo;
-  const fallbackMatch = liveMatches.length === 0 ? publicBoard.programacion[0] || null : null;
+  // Sin partidos activos: próximo PROGRAMADO (el más cercano en el tiempo); si no hay,
+  // el último FINALIZADO (el más reciente); como último recurso, el primero de la programación.
+  const fallbackMatch = useMemo<BackendPublicMatchSummary | null>(() => {
+    if (liveMatches.length > 0) return null;
+    const byTime = (m: BackendPublicMatchSummary) => Date.parse(m.scheduledAtISO || '') || 0;
+    const scheduled = publicBoard.programacion
+      .filter((m) => m.estado === 'PROGRAMADO')
+      .sort((a, b) => byTime(a) - byTime(b));
+    if (scheduled.length > 0) return scheduled[0];
+    const finished = publicBoard.programacion
+      .filter((m) => m.estado === 'FINALIZADO')
+      .sort((a, b) => byTime(b) - byTime(a));
+    if (finished.length > 0) return finished[0];
+    return publicBoard.programacion[0] || null;
+  }, [liveMatches.length, publicBoard.programacion]);
   const hasRunningLiveMatch = liveMatches.some((m) => m.estado === 'EN_JUEGO');
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -723,6 +884,145 @@ export const PublicBoardModule: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* Match Search (similar a la Mesa de Control) */}
+      {searchPool.length > 0 && (
+        <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-2.5 space-y-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <div className="relative sm:col-span-6">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={boardSearch}
+                onChange={(e) => setBoardSearch(e.target.value)}
+                placeholder="Buscar partido: equipo, categoría, cancha..."
+                aria-label="Buscar partido en el tablero público"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-sky-400"
+              />
+              {boardSearch && (
+                <button
+                  type="button"
+                  onClick={() => setBoardSearch('')}
+                  title="Limpiar búsqueda"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="relative sm:col-span-3">
+              <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <select
+                aria-label="Filtrar partidos por fecha"
+                value={boardDateFilter}
+                onChange={(e) => setBoardDateFilter(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-sky-400"
+              >
+                <option value="">Todas las fechas ({searchPool.length})</option>
+                {searchDates.map((d) => (
+                  <option key={d.dateKey} value={d.dateKey}>
+                    {d.label} ({d.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-3">
+              <select
+                aria-label="Filtrar partidos por estado"
+                value={boardStatusFilter}
+                onChange={(e) => setBoardStatusFilter(e.target.value as MatchStatusFilter)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-sky-400"
+              >
+                <option value="ALL">Todos ({searchPool.length})</option>
+                <option value="LIVE">En juego ({searchStatusCounts.live})</option>
+                <option value="PROGRAMADO">Programados ({searchStatusCounts.scheduled})</option>
+                <option value="FINALIZADO">Finalizados ({searchStatusCounts.finished})</option>
+              </select>
+            </div>
+          </div>
+
+          {hasBoardFilters && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2 space-y-1.5">
+              <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
+                <span>
+                  {searchResults.length} de {searchPool.length} partido(s)
+                  {matches.length === 0 ? ` · solo ${publicBoard.categoriaId}` : ' · todas las categorías'}
+                </span>
+                <button
+                  type="button"
+                  onClick={clearBoardFilters}
+                  className="font-bold underline hover:text-white cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+              </div>
+              {searchResults.length === 0 ? (
+                <p className="px-1 py-2 text-center text-xs text-amber-200">
+                  No hay partidos que coincidan con el filtro seleccionado.
+                </p>
+              ) : (
+                <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                  {searchResults.slice(0, MAX_SEARCH_RESULTS).map((m) => {
+                    const live = isLiveState(m.estado);
+                    const dt = formatColombiaShortDateTime(m.scheduledAtISO);
+                    const isCurrentCat =
+                      m.categoriaId.toLowerCase() === selectedCategoria.toLowerCase();
+                    return (
+                      <button
+                        key={m.matchId}
+                        type="button"
+                        onClick={() => openSearchResult(m)}
+                        title={
+                          isCurrentCat
+                            ? 'Abrir vista enfocada del partido'
+                            : `Cambiar a ${m.categoriaId} y abrir el partido`
+                        }
+                        className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                          live
+                            ? 'border-emerald-500/40 bg-emerald-950/30 hover:border-emerald-400'
+                            : 'border-slate-800 bg-slate-950/70 hover:border-sky-400'
+                        }`}
+                      >
+                        <span className="min-w-0">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-[#EFC526] px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                              {m.categoriaId}
+                            </span>
+                            <span className="truncate font-bold text-white">
+                              {m.localTeamNombre} vs {m.visitorTeamNombre}
+                            </span>
+                            {m.estado !== 'PROGRAMADO' && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-black text-emerald-400">
+                                {m.golesLocal} - {m.golesVisitante}
+                              </span>
+                            )}
+                            {live && (
+                              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-black text-emerald-300">
+                                EN VIVO
+                              </span>
+                            )}
+                          </span>
+                          <span className="block truncate text-[10px] text-slate-400">
+                            {[dt, m.fechaTorneo, m.venueNombre, m.estado].filter(Boolean).join(' · ')}
+                          </span>
+                        </span>
+                        <Maximize2 className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                      </button>
+                    );
+                  })}
+                  {searchResults.length > MAX_SEARCH_RESULTS && (
+                    <p className="px-1 text-center text-[10px] text-slate-500">
+                      Mostrando los primeros {MAX_SEARCH_RESULTS}. Refina la búsqueda para ver más.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {visibleFlash && (
         <div

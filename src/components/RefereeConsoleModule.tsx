@@ -24,61 +24,13 @@ import {
 import { useTournament } from '../context/TournamentContext';
 import { hasValidOfflineAuth } from '../services/apiClient';
 import { EventType, TeamSide } from '../types/rionegroPlay';
-
-const COLOMBIA_TZ = 'America/Bogota';
-
-function getColombiaDateKey(iso?: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: COLOMBIA_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
-
-function formatColombiaDateOption(dateKey: string, todayKey: string): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  if (!y || !m || !d) return dateKey;
-  const noonUtc = new Date(Date.UTC(y, m - 1, d, 17, 0, 0));
-  const label = new Intl.DateTimeFormat('es-CO', {
-    timeZone: COLOMBIA_TZ,
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-  }).format(noonUtc);
-  return dateKey === todayKey ? `Hoy · ${label}` : label;
-}
-
-function formatColombiaShortDateTime(iso?: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('es-CO', {
-    timeZone: COLOMBIA_TZ,
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-}
-
-function normalizeSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
-function matchStatusOrder(estado: string): number {
-  if (estado === 'EN_JUEGO' || estado === 'ENTRETIEMPO') return 0;
-  if (estado === 'PROGRAMADO') return 1;
-  return 2;
-}
+import {
+  formatColombiaDateOption,
+  formatColombiaShortDateTime,
+  getColombiaDateKey,
+  matchStatusOrder,
+  normalizeSearch,
+} from '../utils/matchFilters';
 
 export const RefereeConsoleModule: React.FC = () => {
   const {
