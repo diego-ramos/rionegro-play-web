@@ -379,6 +379,93 @@ export interface PlayerConsentStatusResponse {
   habeasDataWhatsappConfirmedAtISO?: string | null;
 }
 
+export type ScannerTarget = 'GUARDIAN_ID' | 'IDENTITY' | 'EPS';
+
+export type ScanJobStatus =
+  | 'ARMED_FRONT'
+  | 'PREVIEW_FRONT'
+  | 'ARMED_BACK'
+  | 'PREVIEW_BOTH'
+  | 'READY_FOR_PC';
+
+export type ScannerOperatorAction =
+  | 'CAPTURE'
+  | 'ARM_BACK'
+  | 'RETAKE_FRONT'
+  | 'RETAKE_BACK'
+  | 'CANCEL';
+
+export type ScannerDeviceAction =
+  | 'ARM_BACK'
+  | 'RETAKE_FRONT'
+  | 'RETAKE_BACK'
+  | 'COMMIT';
+
+export interface CreateScannerStationResponse {
+  stationId: string;
+  stationCode: string;
+  operatorSecret: string;
+  pairToken: string;
+  pairUrl: string;
+  operatorName: string;
+  expiresAtISO: string;
+}
+
+export interface PairScannerStationResponse {
+  stationId: string;
+  stationCode: string;
+  operatorName: string;
+  deviceToken: string;
+  expiresAtISO: string;
+}
+
+export interface OperatorScannerJobView {
+  jobId: string;
+  target: ScannerTarget;
+  label: string;
+  status: ScanJobStatus;
+  requestedShutterSeq: number;
+  capturedShutterSeq: number;
+  frameVersion: number;
+  sidesCount: number;
+  sizeKb: number | null;
+  imageIncluded: boolean;
+  imageDataUrl?: string | null;
+  updatedAtISO: string;
+}
+
+export interface OperatorScannerStationStatus {
+  stationId: string;
+  stationCode: string;
+  operatorName: string;
+  paired: boolean;
+  mobileOnline: boolean;
+  pairedDeviceLabel?: string | null;
+  pairedAtISO?: string | null;
+  expiresAtISO: string;
+  activeJob: OperatorScannerJobView | null;
+}
+
+export interface DeviceScannerJobView {
+  jobId: string;
+  target: ScannerTarget;
+  label: string;
+  status: ScanJobStatus;
+  requestedShutterSeq: number;
+  capturedShutterSeq: number;
+  frameVersion: number;
+  sidesCount: number;
+  updatedAtISO: string;
+}
+
+export interface DeviceScannerPollResponse {
+  stationId: string;
+  stationCode: string;
+  operatorName: string;
+  expiresAtISO: string;
+  activeJob: DeviceScannerJobView | null;
+}
+
 export interface ValidateInscriptionPayload {
   habeasDataAccepted: boolean;
   acudienteTipoDocumento?: string;

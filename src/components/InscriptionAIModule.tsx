@@ -16,18 +16,25 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
+  Unlink,
   Upload,
   UserCheck,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { computeImerCategoryFromBirthDate, PLAYER_POSITIONS } from '../config/env';
 import { useTournament } from '../context/TournamentContext';
-import { apiClient } from '../services/apiClient';
+import { ApiError, apiClient } from '../services/apiClient';
 import {
   ApproveInscriptionResponse,
+  CreateScannerStationResponse,
   DocumentUploadItem,
   HabeasDataMethod,
+  OperatorScannerStationStatus,
   PlayerCarnet,
+  ScannerTarget,
   ValidateInscriptionResponse,
 } from '../types/rionegroPlay';
 import { compressDocumentImage, compressPortraitPhoto } from '../utils/imageCompress';
@@ -38,6 +45,37 @@ import {
   CameraCaptureResult,
 } from './CameraCaptureModal';
 import { HabeasConsentSection } from './HabeasConsentSection';
+import { RemoteScannerModal } from './RemoteScannerModal';
+
+const PC_SCANNER_STATION_KEY = 'rp_pc_scanner_station_v1';
+
+function readStoredPcStation(): CreateScannerStationResponse | null {
+  try {
+    const raw = sessionStorage.getItem(PC_SCANNER_STATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CreateScannerStationResponse;
+    if (!parsed?.stationId || !parsed?.operatorSecret) return null;
+    if (parsed.expiresAtISO && Date.parse(parsed.expiresAtISO) <= Date.now()) {
+      sessionStorage.removeItem(PC_SCANNER_STATION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredPcStation(station: CreateScannerStationResponse | null): void {
+  try {
+    if (station) {
+      sessionStorage.setItem(PC_SCANNER_STATION_KEY, JSON.stringify(station));
+    } else {
+      sessionStorage.removeItem(PC_SCANNER_STATION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface UploadedDocSlot {
   name: string;
@@ -107,6 +145,16 @@ export const InscriptionAIModule: React.FC = () => {
   const [cameraModalTarget, setCameraModalTarget] = useState<
     'IDENTITY' | 'EPS' | 'PORTRAIT' | 'GUARDIAN_ID' | null
   >(null);
+
+  const [scannerStation, setScannerStation] = useState<CreateScannerStationResponse | null>(() =>
+    readStoredPcStation()
+  );
+  const [scannerStatus, setScannerStatus] = useState<OperatorScannerStationStatus | null>(null);
+  const [scannerModalMode, setScannerModalMode] = useState<'PAIR' | 'SCAN' | null>(null);
+  const [scannerTarget, setScannerTarget] = useState<ScannerTarget>('IDENTITY');
+  const [scannerBusy, setScannerBusy] = useState(false);
+
+  const isScannerReady = Boolean(scannerStation && scannerStatus?.paired);
 
   const [validating, setValidating] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -208,6 +256,109 @@ export const InscriptionAIModule: React.FC = () => {
       setClubId('');
     }
   }, [teams, clubId]);
+
+  const handleStationInvalid = useCallback(() => {
+    saveStoredPcStation(null);
+    setScannerStation(null);
+    setScannerStatus(null);
+    setScannerModalMode((prev) => (prev === 'SCAN' ? null : prev));
+  }, []);
+
+  // Poll station heartbeat while idle so PC always shows whether the 3D phone stand is online
+  useEffect(() => {
+    if (!canInscribe || !scannerStation || scannerModalMode !== null) {
+      return;
+    }
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const refreshStatus = async () => {
+      try {
+        const status = await apiClient.getScannerStationStatus(
+          scannerStation.stationId,
+          scannerStation.operatorSecret,
+          null
+        );
+        if (cancelled) return;
+        setScannerStatus(status);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          handleStationInvalid();
+          return;
+        }
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(() => void refreshStatus(), 4000);
+      }
+    };
+
+    void refreshStatus();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [canInscribe, scannerStation, scannerModalMode, handleStationInvalid]);
+
+  const handleOpenPairScanner = async () => {
+    setErrorMsg(null);
+    if (scannerStation) {
+      setScannerModalMode('PAIR');
+      return;
+    }
+    setScannerBusy(true);
+    try {
+      const created = await apiClient.createScannerStation(
+        authSession?.displayName || 'Operador'
+      );
+      saveStoredPcStation(created);
+      setScannerStation(created);
+      setScannerStatus(null);
+      setScannerModalMode('PAIR');
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo crear la estación de escaneo 3D.'
+      );
+    } finally {
+      setScannerBusy(false);
+    }
+  };
+
+  const handleRegenerateStation = async () => {
+    setErrorMsg(null);
+    if (scannerStation) {
+      void apiClient
+        .deleteScannerStation(scannerStation.stationId, scannerStation.operatorSecret)
+        .catch(() => undefined);
+    }
+    const created = await apiClient.createScannerStation(
+      authSession?.displayName || 'Operador'
+    );
+    saveStoredPcStation(created);
+    setScannerStation(created);
+    setScannerStatus(null);
+  };
+
+  const handleUnpairStation = async () => {
+    if (scannerStation) {
+      void apiClient
+        .deleteScannerStation(scannerStation.stationId, scannerStation.operatorSecret)
+        .catch(() => undefined);
+    }
+    saveStoredPcStation(null);
+    setScannerStation(null);
+    setScannerStatus(null);
+    setScannerModalMode(null);
+  };
+
+  const triggerDocumentCapture = (target: ScannerTarget, forceLocal = false) => {
+    if (!forceLocal && isScannerReady) {
+      setScannerTarget(target);
+      setScannerModalMode('SCAN');
+      return;
+    }
+    setCameraModalTarget(target);
+  };
 
   const handleQrSigned = useCallback((sessionId: string, firmaDataUrl: string) => {
     setConsentSessionId(sessionId);
@@ -375,11 +526,12 @@ export const InscriptionAIModule: React.FC = () => {
     }
   };
 
-  const handleCameraConfirm = (result: CameraCaptureResult) => {
+  const applyCapturedDocument = (
+    activeTarget: 'IDENTITY' | 'EPS' | 'PORTRAIT' | 'GUARDIAN_ID' | null,
+    result: CameraCaptureResult
+  ) => {
     setErrorMsg(null);
     setApprovedResult(null);
-    const activeTarget = cameraModalTarget;
-    setCameraModalTarget(null);
 
     if (activeTarget === 'GUARDIAN_ID') {
       void runGuardianIdScan(result.mimeType, result.base64Data, result.filename);
@@ -418,6 +570,18 @@ export const InscriptionAIModule: React.FC = () => {
       setPortraitSizeKb(result.sizeKb);
       if (portraitInputRef.current) portraitInputRef.current.value = '';
     }
+  };
+
+  const handleCameraConfirm = (result: CameraCaptureResult) => {
+    const activeTarget = cameraModalTarget;
+    setCameraModalTarget(null);
+    applyCapturedDocument(activeTarget, result);
+  };
+
+  const handleRemoteScannerConfirm = (result: CameraCaptureResult) => {
+    const activeTarget = scannerTarget;
+    setScannerModalMode(null);
+    applyCapturedDocument(activeTarget, result);
   };
 
   const handlePortraitChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -838,6 +1002,91 @@ export const InscriptionAIModule: React.FC = () => {
         </span>
       </div>
 
+      {/* Overhead 3D Stand Remote Scanner Pairing Bar */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+              isScannerReady && scannerStatus?.mobileOnline
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                : scannerStation
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                : 'border-sky-500/40 bg-sky-500/15 text-sky-400'
+            }`}
+          >
+            <Smartphone className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-black text-white">
+                Estación Escáner Cenital 3D
+              </span>
+              {scannerStation && (
+                <span className="rounded-md bg-slate-950 border border-slate-700 px-2 py-0.5 font-mono text-[11px] font-black text-[#EFC526]">
+                  {scannerStation.stationCode}
+                </span>
+              )}
+              {scannerStation && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${
+                    isScannerReady && scannerStatus?.mobileOnline
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : isScannerReady
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      : 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                  }`}
+                >
+                  {isScannerReady && scannerStatus?.mobileOnline ? (
+                    <>
+                      <Wifi className="h-3 w-3" />
+                      Móvil en línea
+                    </>
+                  ) : isScannerReady ? (
+                    <>
+                      <WifiOff className="h-3 w-3" />
+                      Móvil en espera
+                    </>
+                  ) : (
+                    'Esperando vínculo QR'
+                  )}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {isScannerReady
+                ? 'Celular fijo en soporte 3D listo para disparo remoto desde este PC (cédula, TI/RC y carné EPS).'
+                : 'Opcional: vincula un celular en soporte cenital 3D para disparar fotos nítidas desde el PC sin vibración.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={scannerBusy}
+            onClick={() => void handleOpenPairScanner()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-2 text-xs font-black text-sky-300 cursor-pointer disabled:opacity-50"
+          >
+            {scannerBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <QrCode className="h-3.5 w-3.5" />
+            )}
+            {scannerStation ? 'Ver QR / Código' : 'Vincular Escáner 3D'}
+          </button>
+          {scannerStation && (
+            <button
+              type="button"
+              onClick={() => void handleUnpairStation()}
+              className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/35 hover:bg-rose-900/50 px-2.5 py-2 text-xs font-bold text-rose-300 cursor-pointer"
+              title="Desvincular estación escáner 3D"
+            >
+              <Unlink className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {enrollmentMode === 'MANUAL' ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
@@ -881,7 +1130,7 @@ export const InscriptionAIModule: React.FC = () => {
                   <button
                     type="button"
                     disabled={scanningGuardianId}
-                    onClick={() => setCameraModalTarget('GUARDIAN_ID')}
+                    onClick={() => triggerDocumentCapture('GUARDIAN_ID')}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300 cursor-pointer disabled:opacity-50"
                   >
                     {scanningGuardianId ? (
@@ -889,8 +1138,21 @@ export const InscriptionAIModule: React.FC = () => {
                     ) : (
                       <ScanLine className="h-3.5 w-3.5" />
                     )}
-                    Escanear cédula (IA · Opcional)
+                    {isScannerReady
+                      ? 'Escáner 3D (Cédula IA)'
+                      : 'Escanear cédula (IA · Opcional)'}
                   </button>
+                  {isScannerReady && (
+                    <button
+                      type="button"
+                      disabled={scanningGuardianId}
+                      onClick={() => triggerDocumentCapture('GUARDIAN_ID', true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 px-2 py-1 text-[11px] font-bold text-slate-300 cursor-pointer disabled:opacity-50"
+                      title="Usar cámara de este dispositivo"
+                    >
+                      <Camera className="h-3 w-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={scanningGuardianId}
@@ -1354,7 +1616,7 @@ export const InscriptionAIModule: React.FC = () => {
               <button
                 type="button"
                 disabled={scanningGuardianId}
-                onClick={() => setCameraModalTarget('GUARDIAN_ID')}
+                onClick={() => triggerDocumentCapture('GUARDIAN_ID')}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-bold text-sky-300 cursor-pointer disabled:opacity-50"
               >
                 {scanningGuardianId ? (
@@ -1362,8 +1624,21 @@ export const InscriptionAIModule: React.FC = () => {
                 ) : (
                   <ScanLine className="h-3.5 w-3.5" />
                 )}
-                Escanear cédula acudiente (IA)
+                {isScannerReady
+                  ? 'Escáner 3D cédula (IA)'
+                  : 'Escanear cédula acudiente (IA)'}
               </button>
+              {isScannerReady && (
+                <button
+                  type="button"
+                  disabled={scanningGuardianId}
+                  onClick={() => triggerDocumentCapture('GUARDIAN_ID', true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 hover:border-sky-400 px-2 py-1 text-[11px] font-bold text-slate-300 cursor-pointer disabled:opacity-50"
+                  title="Usar cámara local de este dispositivo"
+                >
+                  <Camera className="h-3 w-3" />
+                </button>
+              )}
               <button
                 type="button"
                 disabled={scanningGuardianId}
@@ -1636,21 +1911,42 @@ export const InscriptionAIModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   disabled={!isPreAuthUnlocked}
-                  onClick={() => setCameraModalTarget('IDENTITY')}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#009FE3] hover:bg-sky-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-black text-slate-950 cursor-pointer transition"
+                  onClick={() => triggerDocumentCapture('IDENTITY')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#009FE3] hover:bg-sky-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-black text-slate-950 cursor-pointer transition"
                 >
-                  <Camera className="h-3.5 w-3.5" />
-                  {idDocSlot ? 'Re-escanear' : 'Usar cámara'}
+                  {isScannerReady ? (
+                    <ScanLine className="h-3.5 w-3.5" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                  {isScannerReady
+                    ? idDocSlot
+                      ? 'Re-escanear 3D'
+                      : 'Escáner 3D'
+                    : idDocSlot
+                    ? 'Re-escanear'
+                    : 'Usar cámara'}
                 </button>
+                {isScannerReady && (
+                  <button
+                    type="button"
+                    disabled={!isPreAuthUnlocked}
+                    onClick={() => triggerDocumentCapture('IDENTITY', true)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-slate-200 cursor-pointer transition"
+                    title="Usar cámara de este dispositivo (ideal para Registro Civil tamaño carta)"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-sky-400" />
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!isPreAuthUnlocked}
                   onClick={() => idInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-white cursor-pointer transition"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-sky-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-white cursor-pointer transition"
                 >
                   <Upload className="h-3.5 w-3.5 text-sky-400" />
                   Subir archivo
@@ -1713,21 +2009,42 @@ export const InscriptionAIModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   disabled={!isPreAuthUnlocked}
-                  onClick={() => setCameraModalTarget('EPS')}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-black text-white cursor-pointer transition"
+                  onClick={() => triggerDocumentCapture('EPS')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-black text-white cursor-pointer transition"
                 >
-                  <Camera className="h-3.5 w-3.5" />
-                  {epsDocSlot ? 'Re-escanear' : 'Usar cámara'}
+                  {isScannerReady ? (
+                    <ScanLine className="h-3.5 w-3.5" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                  {isScannerReady
+                    ? epsDocSlot
+                      ? 'Re-escanear 3D'
+                      : 'Escáner 3D'
+                    : epsDocSlot
+                    ? 'Re-escanear'
+                    : 'Usar cámara'}
                 </button>
+                {isScannerReady && (
+                  <button
+                    type="button"
+                    disabled={!isPreAuthUnlocked}
+                    onClick={() => triggerDocumentCapture('EPS', true)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-slate-200 cursor-pointer transition"
+                    title="Usar cámara de este dispositivo (útil para hoja tamaño carta)"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-emerald-400" />
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!isPreAuthUnlocked}
                   onClick={() => epsInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-white cursor-pointer transition"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-2 text-[11px] font-bold text-white cursor-pointer transition"
                 >
                   <Upload className="h-3.5 w-3.5 text-emerald-400" />
                   Subir archivo
@@ -2347,6 +2664,21 @@ export const InscriptionAIModule: React.FC = () => {
         }
         onClose={() => setCameraModalTarget(null)}
         onConfirm={handleCameraConfirm}
+      />
+
+      <RemoteScannerModal
+        isOpen={scannerModalMode !== null}
+        mode={scannerModalMode ?? 'PAIR'}
+        station={scannerStation}
+        stationStatus={scannerStatus}
+        target={scannerTarget}
+        onClose={() => setScannerModalMode(null)}
+        onConfirm={handleRemoteScannerConfirm}
+        onFallbackLocalCamera={() => setCameraModalTarget(scannerTarget)}
+        onRegenerateStation={handleRegenerateStation}
+        onUnpairStation={handleUnpairStation}
+        onStationInvalid={handleStationInvalid}
+        onStatusUpdated={setScannerStatus}
       />
     </div>
   );

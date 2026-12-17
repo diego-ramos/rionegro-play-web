@@ -5,7 +5,12 @@ const rawEnv =
 const explicitApiUrl = (rawEnv.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 const isLocalTarget =
   !explicitApiUrl || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(explicitApiUrl);
-const apiBaseUrl = rawEnv.DEV && isLocalTarget ? '' : explicitApiUrl || 'http://localhost:8080';
+const isBrowserLanOrHttps =
+  typeof window !== 'undefined' &&
+  (window.location.protocol === 'https:' ||
+    !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname));
+const shouldUseViteProxy = Boolean(rawEnv.DEV && (isLocalTarget || isBrowserLanOrHttps));
+const apiBaseUrl = shouldUseViteProxy ? '' : explicitApiUrl || 'http://localhost:8080';
 
 const firebaseConfig = {
   apiKey: (rawEnv.VITE_FIREBASE_API_KEY || '').trim(),

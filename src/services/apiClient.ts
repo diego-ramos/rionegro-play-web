@@ -15,11 +15,18 @@ import {
   ConsentSessionStatusResponse,
   CreateConsentSessionPayload,
   CreateConsentSessionResponse,
+  CreateScannerStationResponse,
+  DeviceScannerPollResponse,
   DocumentUploadItem,
+  OperatorScannerStationStatus,
+  PairScannerStationResponse,
   PlayerConsentStatusResponse,
   PublicConsentSessionResponse,
   PurgeResultResponse,
   ScanGuardianIdResponse,
+  ScannerDeviceAction,
+  ScannerOperatorAction,
+  ScannerTarget,
   SignConsentSessionResponse,
   UpdatePlayerPayload,
   UserRole,
@@ -552,5 +559,168 @@ export const apiClient = {
       method: 'DELETE',
       auth: true,
     });
+  },
+
+  async createScannerStation(stationLabel?: string): Promise<CreateScannerStationResponse> {
+    return request('/api/scanner/stations', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(stationLabel ? { stationLabel } : {}),
+    });
+  },
+
+  async getScannerStationStatus(
+    stationId: string,
+    operatorSecret: string,
+    knownFrameVersion?: number | null
+  ): Promise<OperatorScannerStationStatus> {
+    const query =
+      knownFrameVersion !== undefined && knownFrameVersion !== null
+        ? `?knownFrameVersion=${encodeURIComponent(String(knownFrameVersion))}`
+        : '';
+    return request(`/api/scanner/stations/${encodeURIComponent(stationId)}${query}`, {
+      auth: true,
+      cache: 'no-store',
+      headers: {
+        'X-Station-Secret': operatorSecret,
+      },
+    });
+  },
+
+  async deleteScannerStation(stationId: string, operatorSecret: string): Promise<void> {
+    await request(`/api/scanner/stations/${encodeURIComponent(stationId)}`, {
+      method: 'DELETE',
+      auth: true,
+      headers: {
+        'X-Station-Secret': operatorSecret,
+      },
+    });
+  },
+
+  async startScannerJob(
+    stationId: string,
+    operatorSecret: string,
+    payload: { target: ScannerTarget; label?: string }
+  ): Promise<OperatorScannerStationStatus> {
+    return request(`/api/scanner/stations/${encodeURIComponent(stationId)}/jobs`, {
+      method: 'POST',
+      auth: true,
+      headers: {
+        'X-Station-Secret': operatorSecret,
+      },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async sendScannerOperatorCommand(
+    stationId: string,
+    operatorSecret: string,
+    jobId: string,
+    action: ScannerOperatorAction
+  ): Promise<OperatorScannerStationStatus> {
+    return request(
+      `/api/scanner/stations/${encodeURIComponent(stationId)}/jobs/${encodeURIComponent(jobId)}/command`,
+      {
+        method: 'POST',
+        auth: true,
+        headers: {
+          'X-Station-Secret': operatorSecret,
+        },
+        body: JSON.stringify({ action }),
+      }
+    );
+  },
+
+  async ackScannerJob(
+    stationId: string,
+    operatorSecret: string,
+    jobId: string
+  ): Promise<void> {
+    await request(
+      `/api/scanner/stations/${encodeURIComponent(stationId)}/jobs/${encodeURIComponent(jobId)}/ack`,
+      {
+        method: 'POST',
+        auth: true,
+        headers: {
+          'X-Station-Secret': operatorSecret,
+        },
+      }
+    );
+  },
+
+  async pairScannerByCode(
+    stationCode: string,
+    deviceLabel?: string
+  ): Promise<PairScannerStationResponse> {
+    return request('/api/scanner/stations/pair-by-code', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ stationCode, deviceLabel }),
+    });
+  },
+
+  async pairScannerByToken(
+    stationId: string,
+    pairToken: string,
+    deviceLabel?: string
+  ): Promise<PairScannerStationResponse> {
+    return request(`/api/scanner/stations/${encodeURIComponent(stationId)}/pair-by-token`, {
+      method: 'POST',
+      body: JSON.stringify({ pairToken, deviceLabel }),
+    });
+  },
+
+  async pollScannerDevice(
+    stationId: string,
+    deviceToken: string
+  ): Promise<DeviceScannerPollResponse> {
+    return request(`/api/scanner/stations/${encodeURIComponent(stationId)}/device-poll`, {
+      cache: 'no-store',
+      headers: {
+        'X-Scanner-Device-Token': deviceToken,
+      },
+    });
+  },
+
+  async uploadScannerFrame(
+    stationId: string,
+    deviceToken: string,
+    jobId: string,
+    payload: {
+      side: 'FRONT' | 'BACK';
+      shutterSeq: number;
+      imageDataUrl: string;
+      mergedDataUrl?: string;
+      sizeKb?: number;
+    }
+  ): Promise<DeviceScannerPollResponse> {
+    return request(
+      `/api/scanner/stations/${encodeURIComponent(stationId)}/jobs/${encodeURIComponent(jobId)}/frame`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Scanner-Device-Token': deviceToken,
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async sendScannerDeviceCommand(
+    stationId: string,
+    deviceToken: string,
+    jobId: string,
+    action: ScannerDeviceAction
+  ): Promise<DeviceScannerPollResponse> {
+    return request(
+      `/api/scanner/stations/${encodeURIComponent(stationId)}/jobs/${encodeURIComponent(jobId)}/device-command`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Scanner-Device-Token': deviceToken,
+        },
+        body: JSON.stringify({ action }),
+      }
+    );
   },
 };

@@ -8,6 +8,7 @@ import {
   Moon,
   QrCode,
   Radio,
+  ScanLine,
   Settings,
   Shield,
   Smartphone,
@@ -26,6 +27,7 @@ import { InscriptionAIModule } from './components/InscriptionAIModule';
 import { PublicBoardModule } from './components/PublicBoardModule';
 import { RefereeConsoleModule } from './components/RefereeConsoleModule';
 import { RoleLoginModal } from './components/RoleLoginModal';
+import { ScannerModeView } from './components/ScannerModeView';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { DemoTabId } from './types/rionegroPlay';
 import { whatsappPresetLinks } from './utils/whatsappLinks';
@@ -83,6 +85,37 @@ const RionegroPlayShell: React.FC = () => {
     if (!id) return null;
     return { sessionId: id, token: params.get('t') || '' };
   });
+
+  const [scannerParams, setScannerParams] = useState<{ stationId: string; pairToken: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('escaner');
+    if (!id) return null;
+    return { stationId: id, pairToken: params.get('t') || '' };
+  });
+  const [scannerModeOpen, setScannerModeOpen] = useState(false);
+
+  if (scannerParams || scannerModeOpen) {
+    return (
+      <>
+        <ScannerModeView
+          initialStationId={scannerParams?.stationId}
+          initialPairToken={scannerParams?.pairToken}
+          onExit={() => {
+            if (scannerParams) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('escaner');
+              url.searchParams.delete('t');
+              window.history.replaceState({}, '', url.toString());
+              setScannerParams(null);
+            }
+            setScannerModeOpen(false);
+          }}
+        />
+        <RoleLoginModal />
+      </>
+    );
+  }
 
   if (signParams) {
     return (
@@ -236,6 +269,18 @@ const RionegroPlayShell: React.FC = () => {
                 <MessageCircle className="h-3.5 w-3.5" />
                 WhatsApp 24h
               </button>
+
+              {(authSession?.role === 'OPERADOR' || authSession?.role === 'ADMIN_IMER') && (
+                <button
+                  type="button"
+                  onClick={() => setScannerModeOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-1.5 text-xs font-black text-sky-300 cursor-pointer"
+                  title="Usar este celular como escáner cenital 3D vinculado a un PC"
+                >
+                  <ScanLine className="h-3.5 w-3.5" />
+                  Modo Escáner 3D
+                </button>
+              )}
 
               {authSession ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200">
