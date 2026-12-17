@@ -618,6 +618,7 @@ export const PublicBoardModule: React.FC = () => {
     const isHighlighted = highlightedMatch?.matchId === match.matchId;
     const isExpanded = expandedMatchIds.has(match.matchId);
     const { displayMin, displaySec } = getMatchLiveClock(match);
+    const scheduledDateTime = formatColombiaShortDateTime(match.scheduledAtISO);
 
     return (
       <div
@@ -646,6 +647,12 @@ export const PublicBoardModule: React.FC = () => {
             {match.estado !== 'PROGRAMADO' && match.fechaTorneo && (
               <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
                 {match.fechaTorneo}
+              </span>
+            )}
+            {scheduledDateTime && (
+              <span className="inline-flex items-center gap-1 rounded bg-slate-800/90 border border-slate-700/80 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                <Calendar className="h-3 w-3 text-sky-400" />
+                {scheduledDateTime}
               </span>
             )}
           </div>
@@ -1267,7 +1274,14 @@ export const PublicBoardModule: React.FC = () => {
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        {m.fechaTorneo} · {m.venueNombre} · {m.estado}
+                        {[
+                          formatColombiaShortDateTime(m.scheduledAtISO),
+                          m.fechaTorneo,
+                          m.venueNombre,
+                          m.estado,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </p>
                     </div>
                     <div className="shrink-0 flex items-center gap-1.5">
@@ -1349,6 +1363,12 @@ export const PublicBoardModule: React.FC = () => {
                 )}
                 {focusedMatch.fechaTorneo && (
                   <span className="text-[11px] text-blue-200">{focusedMatch.fechaTorneo}</span>
+                )}
+                {formatColombiaShortDateTime(focusedMatch.scheduledAtISO) && (
+                  <span className="inline-flex items-center gap-1 rounded bg-black/25 px-2 py-0.5 text-[11px] font-bold text-sky-200">
+                    <Calendar className="h-3 w-3 text-sky-300" />
+                    {formatColombiaShortDateTime(focusedMatch.scheduledAtISO)}
+                  </span>
                 )}
               </div>
               <button
